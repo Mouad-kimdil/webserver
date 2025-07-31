@@ -1,0 +1,53 @@
+# Webserv Server Development - Learning To-Do List (macOS)
+# This list includes all the topics and skills you need to master to implement the server part of the project.
+# Each topic includes a recommended learning resource.
+
+## 🔧 Sockets & Networking
+- [ ] Learn how to create TCP sockets with `socket()`
+      📘 Resource: https://beej.us/guide/bgnet/ (Beej's Guide to Network Programming)
+- [ ] Understand `bind()` and how to bind to an IP and port
+      📘 Resource: https://www.geeksforgeeks.org/socket-programming-cc/
+- [ ] Understand how `listen()` queues connections
+- [ ] Learn how to accept new connections with `accept()`
+- [ ] Study `sockaddr_in`, `AF_INET`, `SOCK_STREAM`
+
+## ⏱️ Non-blocking I/O using `poll()`
+- [ ] Learn how to set file descriptors to non-blocking using `fcntl()` with `O_NONBLOCK`
+      📘 Resource: https://man7.org/linux/man-pages/man2/fcntl.2.html
+- [ ] Understand how `poll()` works and how to use `pollfd`
+      📘 Resource: https://man7.org/linux/man-pages/man2/poll.2.html
+- [ ] Learn about `POLLIN`, `POLLOUT`, `POLLERR`, `POLLHUP`
+- [ ] Build a single `poll()` loop for managing multiple client connections
+      📘 Resource: https://medium.com/@copyconstruct/the-method-to-a-polling-madness-4fd619de3e8e
+
+## 📬 Handling Client Connections
+- [ ] Manage multiple client sockets and detect disconnections
+      📘 Resource: https://stackoverflow.com/questions/23252417/how-to-detect-client-disconnect-in-socket-programming
+- [ ] Add reasonable timeouts to avoid hanging requests
+- [ ] Ensure clean socket shutdown and resource cleanup
+
+## 📄 Receiving HTTP Requests
+- [ ] Read HTTP request data from the client
+      📘 Resource: https://developer.mozilla.org/en-US/docs/Web/HTTP/Messages
+- [ ] Detect end of request (especially with chunked transfer encoding)
+      📘 Resource: https://en.wikipedia.org/wiki/Chunked_transfer_encoding
+- [ ] Buffer input until a full request is received
+
+## 📤 Sending HTTP Responses
+- [ ] Write status line, headers, and body (GET at minimum)
+      📘 Resource: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status
+- [ ] Handle sending in non-blocking mode using `poll()`
+- [ ] Respond with default error pages like 400, 404, 500
+
+## 🧪 Robustness & Testing
+- [ ] Ensure server does not crash on malformed input or memory errors
+      📘 Resource: https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/basic-robustness-guidelines
+- [ ] Stress test server with many concurrent clients
+      📘 Resource: https://httpd.apache.org/docs/2.4/programs/ab.html (Apache Bench)
+- [ ] Avoid resource leaks (use valgrind or macOS Instruments)
+      📘 Resource: https://developer.apple.com/library/archive/documentation/DeveloperTools/Conceptual/InstrumentsUserGuide/
+
+## 🍏 macOS-specific Notes
+- [ ] Learn how to use `fcntl()` to set non-blocking mode (`F_SETFL`, `O_NONBLOCK` only)
+      📘 Resource: https://opensource.apple.com/source/xnu/xnu-792.6.76/bsd/man/man2/fcntl.2.html
+- [ ] Understand macOS behavior differences with `write()`
