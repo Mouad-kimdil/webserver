@@ -17,6 +17,7 @@
 
 #define PORT "8080"
 #define BACKLOG 128
+#define	BUFFER_SIZE 4096
 
 class Server {
 	private:
@@ -24,11 +25,12 @@ class Server {
 		void						acceptNewClient();							  // Accept new connections
 		void						handleClient(int clientFd);				  	  // Read/Write to specific client
 		void						removeClient(int clientFd);				  	  // Close client connection
-		std::string					generateResponse(const std::string &request); // temp
+		std::string					generateResponse(const std::string &request); // Generate HTTP response
+		std::string					handleGetRequest(const std::string &path);	  // Handle GET requests
+		std::string					handlePostRequest(const std::string &path, const std::string &request); // Handle POST requests
 
 		std::string					configPath;
 		int							sockfd;								 		  // Main server socket file descriptor
-		sockaddr_in					addr;										  // Server address
 		std::map<int, std::string>	clientBuffer;								  // Buffer per client socket
 		EventPoller					eventPoller;
 
@@ -41,11 +43,4 @@ class Server {
 		void						stop(); // this clean (Shutdown)
 };
 
-inline void ThrowIfNegative(int ret, const char *msg) {
-	if (ret < 0) {
-		std::string full = msg;
-		full += ": ";
-		full += strerror(errno);
-		throw std::runtime_error(full);
-	}
-}
+void	ThrowIfNegative(int ret, const char *msg);
