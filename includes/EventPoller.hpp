@@ -6,10 +6,16 @@
 	#include <sys/event.h>
 #endif
 
+#ifndef EVENTPOLLER_MAX_EVENTS
+# define EVENRPOLLER_MAX_EVENTS 256
+#endif
+
 #include <vector>
 #include <unistd.h>
 #include <cstring>
+#include <fcntl.h>
 #include <iostream>
+#include <map>
 
 typedef struct {
 	int			fd;
