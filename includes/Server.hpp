@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <unistd.h>
 #include "EventPoller.hpp"
+#include "HttpRequest.hpp"
 
 #define PORT "8080"
 #define BACKLOG 128

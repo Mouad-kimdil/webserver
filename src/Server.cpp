@@ -122,6 +122,7 @@ void	Server::handleClient(int clientFd) {
 
 std::string	Server::generateResponse(const std::string &request) {
 	// Parse request line
+	HttpRequest	Request(request);
 	std::cout << request << std::endl;
 	
 	return ("Hello, World!");
