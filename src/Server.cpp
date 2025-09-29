@@ -242,5 +242,19 @@ ServerConfig	Server::findServerConfig(int serverFd, const std::string &hostHeade
 	}
 
 	const std::vector<ServerConfig>	&configs = it->second;
-
+	if (hostHeader.empty() || configs.size() == 1) {
+		return (configs[0]);
+	}
+	std::string	hostName = hostHeader;
+	size_t		colonPos = hostName.find(':');
+	if (colonPos != std::string::npos) {
+		hostName = hostName.substr(0, colonPos);
+	}
+	for (size_t i = 0; i < configs.size(); i++) {
+		const ServerConfig	&config = configs[i];
+		if (config.serverNames.find(hostName) != config.serverNames.end()) {
+			return (config);
+		}
+	}
+	return (configs[0]);
 }
