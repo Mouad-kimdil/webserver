@@ -1,8 +1,17 @@
 #include "../includes/Server.hpp"
 
+volatile sig_atomic_t	g_shutdown = 0;
+
+void	signalHandler(int sig) {
+	if (sig == SIGINT || sig == SIGTERM) {
+		g_shutdown = 1;
+	}
+}
+
 Server::Server(const std::string &ConfigPath) :
 	_configPath(ConfigPath), _conf(ConfigPath),
-	maxConnections(1000), eventPoller()
+	_eventPoller(), // maxConnections(1000)
+	numWorkers(4), isMaster(true)
 {
 	if (ConfigPath.empty()) {
 		throw std::runtime_error("Config path cannot be empty");
@@ -16,11 +25,14 @@ Server::Server(const std::string &ConfigPath) :
 	}
 }
 
+Server::~Server() {
+}
+
 void	Server::setupSockets() {
 	std::map<std::pair<int, std::string>, std::vector<ServerConfig> > configs = _conf.getConfigList();
 	WebServeUtils::mapConfIter	it;
 	for (it = configs.begin(); it != configs.end(); it++) {
-		const std::pair<int, std::string> &listen = it->first; // (port, host)
+		// const std::pair<int, std::string> &listen = it->first; // (port, host)
 		const std::vector<ServerConfig> &serverconfigs = it->second;
 		setupSocket(serverconfigs[0]);
 	}
@@ -58,7 +70,7 @@ void	Server::setupSocket(const ServerConfig &config) {
 		close(sockfd);
 		ThrowIfNegative(-1, "fcntl");
 	}
-	if (!eventPoller.addFd(sockfd, true, false)) {
+	if (!_eventPoller.addFd(sockfd, true, false)) {
 		close(sockfd);
 		throw std::runtime_error("Failed to add server socket to event poller");
 	}
@@ -90,7 +102,7 @@ void	Server::acceptNewConnections(int serverFd) {
 		close(clientFd);
 		return ;
 	}
-	if (!eventPoller.addFd(clientFd, true, false)) {
+	if (!_eventPoller.addFd(clientFd, true, false)) {
 		close(clientFd);
 		return ;
 	}
@@ -185,7 +197,7 @@ void	Server::handleConnectionWrite(int clientFd) {
 }
 
 void	Server::closeConnection(int clientFd) {
-	eventPoller.removeFd(clientFd);
+	_eventPoller.removeFd(clientFd);
 	_connections.erase(clientFd);
 	_idleConnections.erase(clientFd);
 	close(clientFd);
@@ -200,7 +212,7 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		conn.writeBuffer = response;
 		conn.writeOffset = 0;
 		conn.state = WRITING_RESPONSE;
-		eventPoller.modifyFd(conn.fd, true, true);
+		_eventPoller.modifyFd(conn.fd, true, true);
 	}
 	catch (const std::exception &e) {
 		std::pair<int, std::string>		serverInfo = _serverSockets[conn.serverFd];
@@ -215,7 +227,7 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		conn.state = WRITING_RESPONSE;
 		conn.keepAlive = false;
 
-		eventPoller.modifyFd(conn.fd, true, true);
+		_eventPoller.modifyFd(conn.fd, true, true);
 	}
 }
 
@@ -257,4 +269,186 @@ ServerConfig	Server::findServerConfig(int serverFd, const std::string &hostHeade
 		}
 	}
 	return (configs[0]);
+}
+
+void	Server::stop() {
+	g_shutdown = 1;
+}
+
+size_t	Server::getActivateConnections() const {
+	return (_connections.size());
+}
+
+void	Server::monitorWorkers() {
+	while (!g_shutdown) {
+		sleep(1);
+		for (size_t i = 0; i < workerPids.size(); i++) {
+			int status;
+			pid_t result = waitpid(workerPids[i], &status, WNOHANG);
+			if (result > 0) {
+				pid_t	newPid = fork();
+				if (newPid == -1) {
+					throw std::runtime_error("fork failed");
+				}
+				else if (newPid == 0) {
+					isMaster = false;
+					workerPids.clear();
+					runWorker();
+					exit(EXIT_SUCCESS);
+				}
+				workerPids.push_back(newPid);
+			}
+		}
+	}
+}
+
+void	Server::init() {
+	setupSockets();
+	signal(SIGINT, signalHandler);
+	signal(SIGTERM, signalHandler);
+	signal(SIGCHLD, SIG_IGN);
+	signal(SIGPIPE, SIG_IGN);
+}
+
+void	Server::spawnWorkers() {
+	for (int i = 0; i < numWorkers; i++) {
+		pid_t	pid = fork();
+		if (pid == -1) {
+			throw std::runtime_error("fork failed");
+		}
+		else if (pid == 0) {
+			isMaster =  false;
+			workerPids.clear();
+			runWorker();
+			exit(EXIT_SUCCESS);
+		}
+		workerPids.push_back(pid);
+	}
+}
+
+void	Server::runMaster() {
+	spawnWorkers();
+	monitorWorkers();
+	for (size_t i = 0; i < workerPids.size(); i++) {
+		kill(workerPids[i], SIGTERM);
+		waitpid(workerPids[i], NULL, 0);
+	}
+}
+
+void	Server::runWorker() {
+	std::vector<Event>	events;
+
+	while (!g_shutdown) {
+		int n = _eventPoller.waitEvent(events, 100);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue ;
+			break ;
+		}
+		for (size_t i = 0; i < events.size(); i++) {
+			Event	&e = events[i];
+			if (isServerSocket(e.fd)) {
+				if (e.readable) {
+					acceptNewConnections(e.fd);
+				}
+			}
+			else {
+				if (e.readable) {
+					handleConnectionRead(e.fd);
+				}
+				if (e.writable) {
+					handleConnectionWrite(e.fd);
+				}
+			}
+		}
+		cleanupIdleConnections();
+	}
+	std::map<int, ClientConnection>::iterator it = _connections.begin();
+	while (it != _connections.end()) {
+		closeConnection(it->first);
+		it = _connections.begin();
+	}
+}
+
+void	Server::run() {
+	if (isMaster) {
+		runMaster();
+	}
+	else {
+		runWorker();
+	}
+}
+
+void	Server::cleanupIdleConnections() {
+	time_t	now = time(NULL);
+	std::vector<int>	toClose;
+
+	for (std::map<int, ClientConnection>::iterator it = _connections.begin(); it != _connections.end(); it++) {
+		if (now - it->second.lastActivity > 30) {
+			toClose.push_back(it->first);
+		}
+	}
+	for (size_t i = 0; i < toClose.size(); i++) {
+		closeConnection(toClose[i]);
+	}
+}
+
+std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config) {
+    // Minimal implementation - return 200 OK
+	(void) request;
+	(void) config;
+    return "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nHello, World!";
+}
+
+std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config) {
+	(void) path;
+	(void) config;
+    // Minimal implementation
+    return "GET response";
+}
+
+std::string Server::handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config) {
+	(void) path;
+	(void) request;
+	(void) config;
+    // Minimal implementation  
+    return "POST response";
+}
+
+Location Server::findLocation(const ServerConfig &config, const std::string &path) {
+	(void) config;
+	(void) path;
+    // Return default location - you'll need to check your Location class
+    return Location();
+}
+
+std::string Server::serverRequest(const ServerConfig &config, const Location *loc, const HttpRequest& req) {
+	(void) config;
+	(void) loc;
+	(void) req;
+    // Minimal implementation
+    return "Server response";
+}
+
+std::string Server::getStatusLine(int statusCode) {
+    if (statusCode == 200) return "HTTP/1.1 200 OK\r\n";
+    if (statusCode == 404) return "HTTP/1.1 404 Not Found\r\n";
+    if (statusCode == 500) return "HTTP/1.1 500 Internal Server Error\r\n";
+    return "HTTP/1.1 500 Internal Server Error\r\n";
+}
+
+std::string Server::buildHttpResponse(int statusCode, const std::string &contentType, const std::string &body) {
+    std::string response = getStatusLine(statusCode);
+    response += "Content-Type: " + contentType + "\r\n";
+    response += "Content-Length: " + WebServeUtils::toString(body.length()) + "\r\n";
+    response += "\r\n";
+    response += body;
+    return response;
+}
+
+std::string Server::getContentType(const std::string &fileName) {
+    if (fileName.find(".html") != std::string::npos) return "text/html";
+    if (fileName.find(".css") != std::string::npos) return "text/css";
+    if (fileName.find(".js") != std::string::npos) return "application/javascript";
+    return "text/plain";
 }
