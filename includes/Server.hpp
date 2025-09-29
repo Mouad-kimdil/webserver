@@ -19,6 +19,8 @@
 #include <string>
 #include <sstream>
 #include <time.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include "../includes/WebServeUtils.hpp"
 #include "../includes/EventPoller.hpp"
 #include "../includes/HttpRequest.hpp"
@@ -84,6 +86,10 @@ class Server {
 		std::string							buildHttpResponse(int statusCode, const std::string &contentType, const std::string &body);
 		std::string							getContentType(const std::string &fileName);
 
+		// worker and master methods
+		void								spawnWorkers();
+		void								monitorWorkers();
+
 		// Configuration and state
 		std::string															_configPath;
 		Config																_conf;
@@ -91,11 +97,15 @@ class Server {
 		//connection management
 		std::map<int, ClientConnection>		_connections;
 		std::set<int>						_idleConnections;
-		size_t								maxConnections;
+		// size_t								maxConnections;
 
 		// Event handling
-		EventPoller							eventPoller;
+		EventPoller							_eventPoller;
 
+		// worker and master utils
+		int									numWorkers;
+		std::vector<pid_t>					workerPids;
+		bool								isMaster;
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();
@@ -104,6 +114,8 @@ class Server {
 		void						run();
 		void						stop();
 		size_t						getActivateConnections() const;
+		void						runMaster();
+		void						runWorker();
 };
 
 void	ThrowIfNegative(int ret, const char *msg);
