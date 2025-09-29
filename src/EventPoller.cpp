@@ -24,7 +24,7 @@ bool	EventPoller::addFd(int fd, bool readEvent, bool writeEvent) {
 	return (epoll_ctl(epollFd, EPOLL_CTL_ADD, fd, &ev) == 0);
 }
 
-bool	EventPoller::modify_fd(int fd, bool want_read, bool want_write) {
+bool	EventPoller::modifyFd(int fd, bool readEvent, bool writeEvent) {
 	struct epoll_event	ev;
 
 	memset(&ev, 0, sizeof(ev));
@@ -38,12 +38,12 @@ bool	EventPoller::modify_fd(int fd, bool want_read, bool want_write) {
 	return (epoll_ctl(epollFd, EPOLL_CTL_MOD, fd, &ev) == 0);
 }
 
-bool	EventPoller::remove_fd(int fd) {
+bool	EventPoller::removeFd(int fd) {
 	return (epoll_ctl(epollFd, EPOLL_CTL_DEL, fd, NULL) == 0);
 }
 
-int	 EventPoller::wait_events(std::vector<Event>& events, int timeOutMs) {
-	struct epoll_evnt	evlist[64];
+int	 EventPoller::waitEvent(std::vector<Event> &events, int timeOutMs) {
+	struct epoll_event	evlist[64];
 	int					n = epoll_wait(epollFd, evlist, 64, timeOutMs);
 
 	if (n < 0)
