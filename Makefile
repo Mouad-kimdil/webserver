@@ -1,21 +1,25 @@
 NAME = webserv
 CXX = c++
-CXXFLAGS = -Wall -Wextra -Werror -std=c++98
-SRCDIR = src
+CXXFLAGS = -Wall -Wextra -Werror -std=c++98 -MMD -MP
 INCDIR = includes
 OBJDIR = obj
 
-SOURCES = main.cpp Server.cpp EventPoller.cpp
+SOURCES = src/Client.cpp src/EventPoller.cpp src/main.cpp src/Server.cpp src/utils.cpp \
+			src/http/HttpRequest.cpp 
 OBJECTS = $(SOURCES:%.cpp=$(OBJDIR)/%.o)
+DEPS = $(patsubst %.o,%.d, $(OBJECTS))
+OBJSUB = $(dir $(SOURCES:%.cpp=$(OBJDIR)/%))
 
 all: $(NAME)
 
 $(NAME): $(OBJECTS)
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $^ -o $@
 
-$(OBJDIR)/%.o: $(SRCDIR)/%.cpp
-	@mkdir -p $(OBJDIR)
+$(OBJDIR)/%.o: %.cpp | $(OBJDIR)
 	$(CXX) $(CXXFLAGS) -I$(INCDIR) -c $< -o $@
+
+$(OBJDIR):
+	@mkdir -p $(OBJSUB)
 
 clean:
 	rm -rf $(OBJDIR)
@@ -26,3 +30,5 @@ fclean: clean
 re: fclean all
 
 .PHONY: all clean fclean re
+
+-include $(DEPS)

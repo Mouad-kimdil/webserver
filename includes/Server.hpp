@@ -3,7 +3,9 @@
 #include <vector>
 #include <fcntl.h>
 #include <map>
+#include <set>
 #include <cstring>
+#include <iostream>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <arpa/inet.h>
@@ -13,34 +15,95 @@
 #include <stdexcept>
 #include <cerrno>
 #include <unistd.h>
-#include "EventPoller.hpp"
+#include <fstream>
+#include <string>
+#include <sstream>
+#include <time.h>
+#include "../includes/WebServeUtils.hpp"
+#include "../includes/EventPoller.hpp"
+#include "../includes/HttpRequest.hpp"
+#include "../includes/Config.hpp"
 
-#define PORT "8080"
 #define BACKLOG 128
 #define	BUFFER_SIZE 4096
 
+enum ConnectionState {
+	READING_HEADERS,
+	READING_BODY,
+	PROCESSING,
+	WRITING_RESPONSE,
+	KEEP_ALIVE_IDLE
+};
+
+struct ClientConnection {
+	int				fd;
+	int				serverFd;
+	ConnectionState	state;
+	std::string		readBuffer;
+	std::string		writeBuffer;
+	size_t			writeOffset;
+	time_t			lastActivity;
+	bool			keepAlive;
+	int				requestCount;
+
+	ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
+						writeOffset(0), lastActivity(0), keepAlive(false), requestCount(0) {}
+};
+
 class Server {
 	private:
-		void						setupSocket();								  // Create, bind, and listen on sockets
-		void						acceptNewClient();							  // Accept new connections
-		void						handleClient(int clientFd);				  	  // Read/Write to specific client
-		void						removeClient(int clientFd);				  	  // Close client connection
-		std::string					generateResponse(const std::string &request); // Generate HTTP response
-		std::string					handleGetRequest(const std::string &path);	  // Handle GET requests
-		std::string					handlePostRequest(const std::string &path, const std::string &request); // Handle POST requests
+		// multi socket setup
+		void										setupSockets();
+		void										setupSocket(const ServerConfig &config);
+		bool										isServerSocket(int fd);
+		std::map<int, std::pair<int, std::string> > _serverSockets;
 
-		std::string					configPath;
-		int							sockfd;								 		  // Main server socket file descriptor
-		std::map<int, std::string>	clientBuffer;								  // Buffer per client socket
-		EventPoller					eventPoller;
+		// server config lookup
+		ServerConfig						findServerConfig(int serverFd, const std::string &hostHeader);
+
+		// connection lifecycle
+		void								acceptNewConnections(int serverFd);
+		void								handleConnectionRead(int clientFd);
+		void								handleConnectionWrite(int clientFd);
+		void								ProcessRequest(ClientConnection &conn);
+		void								closeConnection(int clientFd);
+		void								cleanupIdleConnections();
+
+		// Request processing
+		std::string							generateResponse(const HttpRequest &request, const ServerConfig &config);
+		std::string							handleGetRequest(const std::string &path, const ServerConfig &config);
+		std::string							handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config);
+
+		// Request routing
+		Location							findLocation(const ServerConfig &config, const std::string &path);
+		std::string							serverRequest(const ServerConfig &config, const Location *loc, const HttpRequest& req);
+
+		// HTTP utilities
+		std::string							getErrorPage(int statusCode, ServerConfig& config);
+		std::string							getStatusLine(int statusCode);
+		std::string							buildHttpResponse(int statusCode, const std::string &contentType, const std::string &body);
+		std::string							getContentType(const std::string &fileName);
+
+		// Configuration and state
+		std::string															_configPath;
+		Config																_conf;
+
+		//connection management
+		std::map<int, ClientConnection>		_connections;
+		std::set<int>						_idleConnections;
+		size_t								maxConnections;
+
+		// Event handling
+		EventPoller							eventPoller;
 
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();
 
-		void						init(); // this initialize the server: load config, setup sockets
-		void						run();  // this start the event loop
-		void						stop(); // this clean (Shutdown)
+		void						init();
+		void						run();
+		void						stop();
+		size_t						getActivateConnections() const;
 };
 
 void	ThrowIfNegative(int ret, const char *msg);
