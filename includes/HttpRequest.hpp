@@ -21,7 +21,6 @@ class HttpRequest {
 
 		HttpRequest() {}
 		HttpRequest( const std::string &rawRequest ) { parse(rawRequest); }
-		std::string	getHeader(const std::string &key) const;
 	private:
 		void	parse(const std::string &rawRequest);
 };
