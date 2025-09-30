@@ -2,23 +2,26 @@
 
 #include <map>
 #include <iostream>
-#include "WebServeUtils.hpp"
+#include "ConfigParse.hpp"
 // #include "Location.hpp"
 
-struct Location;
 #include <exception>
+
+
+struct Location;
 
 struct ServerConfig
 {
+    bool is_default;
+    static int i;
     std::string listen;
     std::string host;
     std::set<std::string> serverNames;
     std::string root;
-    size_t ClientMaxBodySize;
+    long long ClientMaxBodySize;
     std::map<int, std::string> errorPage;
     std::set<std::string> index;
     std::vector<Location> locations;
-    bool is_default;
 
     ServerConfig();
     ~ServerConfig();

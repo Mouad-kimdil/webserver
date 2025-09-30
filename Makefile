@@ -1,11 +1,18 @@
 NAME = webserv
 CXX = c++
 CXXFLAGS = -Wall -Wextra -Werror -std=c++98 -MMD -MP
-INCDIR = includes
+INCDIR = -Iincludes \
+		-Iincludes/Parse \
+		-Iincludes/Server \
+		-Iincludes/Utils \
+		-Iincludes/Request \
+		-Iincludes/Response
+
 OBJDIR = obj
 
-SOURCES = src/Client.cpp src/EventPoller.cpp src/main.cpp src/Server.cpp src/utils.cpp \
-			src/http/HttpRequest.cpp 
+SOURCES = webserv.cpp Server/Server.cpp Server/EventPoller.cpp Parse/ConfigParse.cpp Utils/WebServeUtils.cpp \
+		Parse/Location.cpp Parse/ServerConfig.cpp Utils/exceptions.cpp Utils/Logger.cpp Request/HttpRequest.cpp
+
 OBJECTS = $(SOURCES:%.cpp=$(OBJDIR)/%.o)
 DEPS = $(patsubst %.o,%.d, $(OBJECTS))
 OBJSUB = $(dir $(SOURCES:%.cpp=$(OBJDIR)/%))
@@ -16,7 +23,7 @@ $(NAME): $(OBJECTS)
 	$(CXX) $^ -o $@
 
 $(OBJDIR)/%.o: %.cpp | $(OBJDIR)
-	$(CXX) $(CXXFLAGS) -I$(INCDIR) -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(INCDIR) -c $< -o $@
 
 $(OBJDIR):
 	@mkdir -p $(OBJSUB)

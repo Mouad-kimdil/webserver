@@ -11,6 +11,7 @@
 #endif
 
 #include <vector>
+#include <errno.h>
 #include <unistd.h>
 #include <cstring>
 #include <fcntl.h>
@@ -38,4 +39,6 @@ class EventPoller {
 		bool	modifyFd(int fd, bool readEvent, bool writeEvent);
 		bool	removeFd(int fd);
 		int		waitEvent(std::vector<Event> &events, int timeOutMs);
+		void	reinit();
+		bool	isValid() const;
 };
