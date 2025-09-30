@@ -21,10 +21,11 @@
 #include <time.h>
 #include <sys/wait.h>
 #include <signal.h>
-#include "../includes/WebServeUtils.hpp"
-#include "../includes/EventPoller.hpp"
-#include "../includes/HttpRequest.hpp"
-#include "../includes/Config.hpp"
+#include "WebServeUtils.hpp"
+#include "EventPoller.hpp"
+#include "HttpRequest.hpp"
+#include "ServerConfig.hpp"
+#include "ConfigParse.hpp"
 
 #define BACKLOG 128
 #define	BUFFER_SIZE 4096
@@ -58,7 +59,7 @@ class Server {
 	private:
 		// multi socket setup
 		void										setupSockets();
-		void										setupSocket(const ServerConfig &config);
+		void										setupSocket(const std::pair<std::string, std::string> &param);
 		bool										isServerSocket(int fd);
 		std::map<int, std::pair<int, std::string> > _serverSockets;
 
@@ -94,7 +95,7 @@ class Server {
 
 		// Configuration and state
 		std::string															_configPath;
-		Config																_conf;
+		ConfigParse															_conf;
 
 		//connection management
 		std::map<int, ClientConnection>		_connections;
