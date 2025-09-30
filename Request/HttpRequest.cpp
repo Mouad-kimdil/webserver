@@ -1,4 +1,4 @@
-#include "../../includes/HttpRequest.hpp"
+#include "HttpRequest.hpp"
 
 void	HttpRequest::parse(const std::string &rawRequest) {
 	std::stringstream	stream(rawRequest);

@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <cstdio>
 #include "exceptions.hpp"
-#include "ServerConfig.hpp"
 #include <map>
 
 /*
@@ -16,22 +15,18 @@
 
 */
 
-struct ServerConfig;
-
 namespace WebServeUtils
 {
-    typedef std::set<std::string>::iterator setStringIter;
-    typedef std::map<int, std::string>::const_iterator mapIntStrIter;
-    typedef std::map<std::pair<int, std::string>, std::vector<ServerConfig> >::iterator mapConfIter;
-    typedef std::map<std::pair<int, std::string>, std::vector<ServerConfig> > mapServConf;
+    // typedef std::set<std::string>::iterator setStringIter;
+    // typedef std::map<int, std::string>::const_iterator mapIntStrIter;
+    // typedef std::map<std::string, std::vector<ServerConfig> >::const_iterator mapStrStrIter;
 
-    bool startsWith(const std::string &str, const std::string &prefix);
+    // bool startsWith(const std::string &str, const std::string &prefix);
     std::vector<std::string> split(const std::string &s);
     std::string strTrim(const std::string &str);
     bool onlySpaces(const std::string &str);
     std::string extractExtension(const std::string &str);
     bool isValidPath(const std::string &path);
-    bool notDirective(const std::string &line);
     bool isAllowedMethod(const std::string &str);
     const char &back(const std::string &str);
     bool isNumber(const std::string &str);
@@ -45,6 +40,5 @@ namespace WebServeUtils
     size_t toLongInt(const std::string &str);
     bool isValidHttpStatusCode(int code);
     size_t toBytes(char c, size_t num);
-    std::string toString(int num);
     char toLower(char c);
 };

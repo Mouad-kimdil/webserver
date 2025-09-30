@@ -9,13 +9,12 @@ struct Location
     std::set<std::string> allowedMethods;
     std::set<std::string> index;
     std::string alias;
-    bool autoindex;
-    std::set<std::string> cgiExtension;
+    int autoindex;
+    std::map<std::string, std::string> cgiExtension;
     std::string uploadPath;
     std::map<int, std::string> errorPage;
-    std::set<std::string> cgi_path;
-    size_t ClientMaxBodySize;
-    std::pair<int, std::string> redirect; // status code, url
+    long long ClientMaxBodySize;
+    std::pair<int, std::string> redirect; // status code, url {-1, ""}
 
     Location();
     ~Location();
