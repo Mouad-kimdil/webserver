@@ -38,6 +38,6 @@ class EventPoller {
 		bool	modifyFd(int fd, bool readEvent, bool writeEvent);
 		bool	removeFd(int fd);
 		int		waitEvent(std::vector<Event> &events, int timeOutMs);
-		void	reinit();  // NEW METHOD
-		bool	isValid() const;  // NEW METHOD
+		void	reinit();
+		bool	isValid() const;
 };

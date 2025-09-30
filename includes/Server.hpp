@@ -106,6 +106,9 @@ class Server {
 		int									numWorkers;
 		std::vector<pid_t>					workerPids;
 		bool								isMaster;
+
+		// log file
+		bool								_logsInitialized;
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();
