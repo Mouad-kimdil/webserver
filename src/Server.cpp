@@ -5,6 +5,7 @@
 volatile sig_atomic_t g_shutdown = 0;
 
 void signalHandler(int sig) {
+	std::cout << "=== sigHandler ===" << std::endl;
     if (sig == SIGINT || sig == SIGTERM) {
         g_shutdown = 1;
     }
@@ -23,6 +24,7 @@ Server::Server(const std::string &ConfigPath) :
     if (_conf.getConfigList().empty()) {
         throw std::runtime_error("No server configuration found");
     }
+	_conf.printServersConfig();
 }
 
 Server::~Server() {
@@ -32,7 +34,7 @@ Server::~Server() {
 void Server::setupSockets() {
     std::map<std::pair<int, std::string>, std::vector<ServerConfig> > configs = _conf.getConfigList();
     WebServeUtils::mapConfIter it;
-    
+
     for (it = configs.begin(); it != configs.end(); it++) {
         const std::vector<ServerConfig> &serverconfigs = it->second;
         if (!serverconfigs.empty()) {
@@ -506,23 +508,22 @@ std::string Server::getContentType(const std::string &fileName) {
     return "text/plain";
 }
 
-void Server::cleanupIdleConnections() {
-    time_t now = time(NULL);
-    std::vector<int> toClose;
+// void Server::cleanupIdleConnections() {
+//     time_t now = time(NULL);
+//     std::vector<int> toClose;
 
-    for (std::map<int, ClientConnection>::iterator it = _connections.begin(); 
-         it != _connections.end(); ++it) {
-        if (now - it->second.lastActivity > 30) {
-            std::cout << "here" << std::endl;
-            toClose.push_back(it->first);
-        }
-    }
+//     for (std::map<int, ClientConnection>::iterator it = _connections.begin(); 
+//          it != _connections.end(); ++it) {
+//         if (now - it->second.lastActivity > 30) {
+//             toClose.push_back(it->first);
+//         }
+//     }
     
-    for (size_t i = 0; i < toClose.size(); i++) {
-        std::cout << "Closing idle connection: fd=" << toClose[i] << std::endl;
-        closeConnection(toClose[i]);
-    }
-}
+//     for (size_t i = 0; i < toClose.size(); i++) {
+//         std::cout << "Closing idle connection: fd=" << toClose[i] << std::endl;
+//         closeConnection(toClose[i]);
+//     }
+// }
 
 void Server::init() {
     setupSockets();
@@ -532,24 +533,78 @@ void Server::init() {
 }
 
 void Server::spawnWorkers() {
+    std::cout << "Master: Spawning " << numWorkers << " worker processes..." << std::endl;
+    
     for (int i = 0; i < numWorkers; i++) {
         pid_t pid = fork();
+        
         if (pid == -1) {
+            std::cerr << "Master: fork() failed: " << strerror(errno) << std::endl;
             throw std::runtime_error("fork failed");
         }
         else if (pid == 0) {
-            // Child process
+            // ===== CHILD PROCESS =====
+            std::cout << "Child process " << getpid() << " created from fork" << std::endl;
+            
             isMaster = false;
             workerPids.clear();
+            
+            // *** CRITICAL FIX: Reinitialize event poller after fork ***
+            std::cout << "Child " << getpid() << ": Reinitializing event poller..." << std::endl;
+            
+            try {
+                _eventPoller.reinit();
+                std::cout << "Child " << getpid() << ": Event poller reinitialized successfully" << std::endl;
+            } catch (const std::exception& e) {
+                std::cerr << "Child " << getpid() << ": Failed to reinit event poller: " 
+                          << e.what() << std::endl;
+                exit(EXIT_FAILURE);
+            }
+            
+            // Verify it's valid
+            if (!_eventPoller.isValid()) {
+                std::cerr << "Child " << getpid() << ": Event poller is invalid after reinit!" << std::endl;
+                exit(EXIT_FAILURE);
+            }
+            
+            // Re-add all server sockets to the NEW event poller
+            std::cout << "Child " << getpid() << ": Re-adding " << _serverSockets.size() 
+                      << " server sockets..." << std::endl;
+            
+            for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
+                 it != _serverSockets.end(); ++it) {
+                std::cout << "Child " << getpid() << ": Adding server socket fd=" << it->first << std::endl;
+                
+                if (!_eventPoller.addFd(it->first, true, false)) {
+                    std::cerr << "Child " << getpid() << ": FAILED to add server socket fd=" 
+                              << it->first << " to event poller!" << std::endl;
+                    exit(EXIT_FAILURE);
+                } else {
+                    std::cout << "Child " << getpid() << ": Successfully added server socket fd=" 
+                              << it->first << std::endl;
+                }
+            }
+            
+            std::cout << "Child " << getpid() << ": Event poller initialized, starting worker..." << std::endl;
+            
+            // Run the worker
             runWorker();
+            
+            std::cout << "Child " << getpid() << ": Worker finished, exiting..." << std::endl;
             exit(EXIT_SUCCESS);
         }
+        
+        // ===== PARENT PROCESS =====
         workerPids.push_back(pid);
-        std::cout << "Spawned worker process: " << pid << std::endl;
+        std::cout << "Master: Spawned worker process " << pid << " (worker #" << (i+1) << ")" << std::endl;
     }
+    
+    std::cout << "Master: All " << numWorkers << " workers spawned successfully" << std::endl;
 }
 
 void Server::monitorWorkers() {
+    std::cout << "Master: Monitoring workers..." << std::endl;
+    
     while (!g_shutdown) {
         sleep(1);
         
@@ -558,24 +613,72 @@ void Server::monitorWorkers() {
             pid_t result = waitpid(workerPids[i], &status, WNOHANG);
             
             if (result > 0) {
-                std::cout << "Worker " << workerPids[i] << " died, respawning..." << std::endl;
+                if (WIFEXITED(status)) {
+                    std::cout << "Master: Worker " << workerPids[i] 
+                              << " exited with status " << WEXITSTATUS(status) << std::endl;
+                } else if (WIFSIGNALED(status)) {
+                    std::cout << "Master: Worker " << workerPids[i] 
+                              << " killed by signal " << WTERMSIG(status) << std::endl;
+                }
+                
+                // Don't respawn if we're shutting down
+                if (g_shutdown) {
+                    std::cout << "Master: Shutdown in progress, not respawning worker" << std::endl;
+                    continue;
+                }
+                
+                std::cout << "Master: Worker " << workerPids[i] << " died, respawning..." << std::endl;
                 
                 pid_t newPid = fork();
                 if (newPid == -1) {
-                    std::cerr << "Failed to respawn worker" << std::endl;
+                    std::cerr << "Master: Failed to respawn worker: " << strerror(errno) << std::endl;
+                    continue;
                 }
                 else if (newPid == 0) {
+                    // ===== RESPAWNED CHILD PROCESS =====
+                    std::cout << "Respawned child process " << getpid() << " created" << std::endl;
+                    
                     isMaster = false;
                     workerPids.clear();
+                    
+                    // *** CRITICAL: Reinitialize event poller in respawned worker too ***
+                    std::cout << "Respawned child " << getpid() << ": Reinitializing event poller..." << std::endl;
+                    
+                    try {
+                        _eventPoller.reinit();
+                        std::cout << "Respawned child " << getpid() << ": Event poller reinitialized" << std::endl;
+                    } catch (const std::exception& e) {
+                        std::cerr << "Respawned child " << getpid() << ": Failed to reinit: " 
+                                  << e.what() << std::endl;
+                        exit(EXIT_FAILURE);
+                    }
+                    
+                    std::cout << "Respawned child " << getpid() << ": Re-adding server sockets..." << std::endl;
+                    for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
+                         it != _serverSockets.end(); ++it) {
+                        
+                        if (!_eventPoller.addFd(it->first, true, false)) {
+                            std::cerr << "Respawned worker failed to add server socket fd=" 
+                                      << it->first << std::endl;
+                            exit(EXIT_FAILURE);
+                        } else {
+                            std::cout << "Respawned child " << getpid() 
+                                      << ": Successfully added server socket fd=" << it->first << std::endl;
+                        }
+                    }
+                    
+                    std::cout << "Respawned child " << getpid() << ": Starting worker..." << std::endl;
                     runWorker();
                     exit(EXIT_SUCCESS);
                 }
                 
                 workerPids[i] = newPid;
-                std::cout << "Respawned worker process: " << newPid << std::endl;
+                std::cout << "Master: Respawned worker process: " << newPid << std::endl;
             }
         }
     }
+    
+    std::cout << "Master: Monitor loop exiting, g_shutdown=" << g_shutdown << std::endl;
 }
 
 void Server::runMaster() {
@@ -595,6 +698,7 @@ void Server::runWorker() {
     std::cout << "Worker process " << getpid() << " started" << std::endl;
     std::vector<Event> events;
 
+	std::cout << "g_shutdown value: " << g_shutdown << std::endl;
     while (!g_shutdown) {
         int n = _eventPoller.waitEvent(events, 100);
         
@@ -623,7 +727,7 @@ void Server::runWorker() {
             }
         }
         
-        cleanupIdleConnections();
+        // cleanupIdleConnections();
     }
     
     // Clean shutdown

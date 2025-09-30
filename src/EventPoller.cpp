@@ -4,10 +4,35 @@
 
 EventPoller::EventPoller() {
 	epollFd = epoll_create1(0);
+	if (epollFd < 0) {
+		std::cerr << "epoll_create1 failed: " << strerror(errno) << std::endl;
+	}
 }
 
 EventPoller::~EventPoller() {
-	close(epollFd);
+	if (epollFd >= 0) {
+		close(epollFd);
+	}
+}
+
+void EventPoller::reinit() {
+	// Close old epoll fd if valid
+	if (epollFd >= 0) {
+		close(epollFd);
+	}
+	
+	// Create new epoll fd
+	epollFd = epoll_create1(0);
+	if (epollFd < 0) {
+		std::cerr << "reinit: epoll_create1 failed: " << strerror(errno) << std::endl;
+		throw std::runtime_error("Failed to create epoll fd");
+	}
+	
+	std::cout << "EventPoller reinitialized with epoll fd=" << epollFd << std::endl;
+}
+
+bool EventPoller::isValid() const {
+	return epollFd >= 0;
 }
 
 bool	EventPoller::addFd(int fd, bool readEvent, bool writeEvent) {
@@ -21,7 +46,12 @@ bool	EventPoller::addFd(int fd, bool readEvent, bool writeEvent) {
 	if (writeEvent) {
 		ev.events |= EPOLLOUT;
 	}
-	return (epoll_ctl(epollFd, EPOLL_CTL_ADD, fd, &ev) == 0);
+	
+	int result = epoll_ctl(epollFd, EPOLL_CTL_ADD, fd, &ev);
+	if (result != 0) {
+		std::cerr << "epoll_ctl ADD failed for fd=" << fd << ": " << strerror(errno) << std::endl;
+	}
+	return (result == 0);
 }
 
 bool	EventPoller::modifyFd(int fd, bool readEvent, bool writeEvent) {
@@ -64,10 +94,30 @@ int	 EventPoller::waitEvent(std::vector<Event> &events, int timeOutMs) {
 
 EventPoller::EventPoller() {
 	kqueueFd = kqueue();
+	if (kqueueFd < 0) {
+		std::cerr << "kqueue failed: " << strerror(errno) << std::endl;
+	}
 }
 
 EventPoller::~EventPoller() {
-	close(kqueueFd);
+	if (kqueueFd >= 0) {
+		close(kqueueFd);
+	}
+}
+
+void EventPoller::reinit() {
+	if (kqueueFd >= 0) {
+		close(kqueueFd);
+	}
+
+	kqueueFd = kqueue();
+	if (kqueueFd < 0) {
+		throw std::runtime_error("Failed to create kqueue fd");
+	}
+}
+
+bool EventPoller::isValid() const {
+	return (kqueueFd >= 0);
 }
 
 bool	EventPoller::addFd(int fd, bool readEvent, bool writeEvent) {
@@ -80,7 +130,12 @@ bool	EventPoller::addFd(int fd, bool readEvent, bool writeEvent) {
 	if (writeEvent) {
 		EV_SET(&changes[n++], fd, EVFILT_WRITE, EV_ADD, 0, 0, NULL);
 	}
-	return (kevent(kqueueFd, changes, n, NULL, 0, NULL) >= 0);
+	
+	int result = kevent(kqueueFd, changes, n, NULL, 0, NULL);
+	if (result < 0) {
+		std::cerr << "kevent ADD failed for fd=" << fd << ": " << strerror(errno) << std::endl;
+	}
+	return (result >= 0);
 }
 
 bool	EventPoller::modifyFd(int fd, bool readEvent, bool writeEvent) {
