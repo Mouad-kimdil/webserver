@@ -1,15 +1,19 @@
-#include "../includes/ServerConfig.hpp"
-#include "../includes/Config.hpp"
-#include "../includes/Location.hpp"
+#include "ServerConfig.hpp"
+#include "Location.hpp"
 
-// log msg for dup .. directives .
+// // log msg for dup .. directives .
+
+
+int ServerConfig::i = 0;
 
 bool ServerConfig::isServerDirective(const std::string &str)
 {
-    return (Config::serverDirectives.find(str) != Config::serverDirectives.end());
+    return (ConfigParse::serverDirectives.find(str) != ConfigParse::serverDirectives.end());
 }
 
-ServerConfig::ServerConfig() : listen("8080"), host("127.0.0.1"), root("./www"), ClientMaxBodySize(1024 * 1024), is_default(false) {}
+ServerConfig::ServerConfig() : is_default(false), ClientMaxBodySize(-1) {
+    i++;
+}
 
 ServerConfig::~ServerConfig() {}
 
@@ -82,6 +86,11 @@ void ServerConfig::setClientMaxBody(ServerConfig &conf, const std::string &str)
 
 void ServerConfig::setErrorPages(ServerConfig &conf, const std::vector<std::string> &args)
 {
+    if (conf.errorPage.find(std::atoi(args[1].c_str())) != conf.errorPage.end())
+    {
+        Logger::logError(WARN, "duplicate error_page directive in server block, ignoring");
+        return;
+    }
     std::string path = args[args.size() - 1];
     if (!WebServeUtils::isValidPath(path))
         throw ConfigException("Not Valid Path For error Pages");
@@ -116,6 +125,11 @@ void ServerConfig::setServerDirectives(ServerConfig &conf, const std::vector<std
     {
         if (args.size() != 2)
             throw ConfigException("listen Args Not Valid");
+        if (!conf.listen.empty())
+        {
+            Logger::logError(WARN, "duplicate listen directive in server block, ignoring");
+            return;
+        }
         setListenHelper(conf, args[1]);
     }
     else if (args[0] == "server_name")
@@ -123,32 +137,45 @@ void ServerConfig::setServerDirectives(ServerConfig &conf, const std::vector<std
     else if (args[0] == "root")
     {
         if (args.size() != 2)
-            throw ConfigException("Not Valid Root path"); // throw ..
-        if (WebServeUtils::isValidPath(args[1]))
-            conf.root = args[1];
-        else
-            throw ConfigException("Not Valid root");
+            throw ConfigException("Not Valid Root path");
+        if (!conf.root.empty())
+        {
+            Logger::logError(WARN, "duplicate root directive in server block, ignoring");
+            return;
+        }
+        conf.root = args[1];
     }
     else if (args[0] == "client_max_body_size")
     {
-        // handle payload size
         if (args.size() != 2)
-            throw ConfigException("Args for payload size must be 2 ");
+            throw ConfigException("Args for payload size must be 2");
+        if (conf.ClientMaxBodySize != -1)
+        {
+            Logger::logError(WARN, "duplicate client_max_body_size directive in server block, ignoring");
+            return;
+        }
         setClientMaxBody(conf, args[1]);
     }
     else if (args[0] == "error_page")
     {
-        if (args.size() == 1)
+        if (args.size() > 1)
             setErrorPages(conf, args);
+        else
+            throw ConfigException("Not Valid error_page");
     }
     else if (args[0] == "index")
     {
         if (args.size() == 1)
-            throw ConfigException("Not Valid index ");
+            throw ConfigException("Not Valid index");
+        if (!conf.index.empty())
+        {
+            Logger::logError(WARN, "duplicate index directive in server block, ignoring");
+            return;
+        }
         setIndex(conf, args);
     }
     else
-        throw ConfigException("Not VAlid Directive");
+        throw ConfigException("Not Valid Directive");
 }
 
 void ServerConfig::ifEmptySetDef()
@@ -159,36 +186,46 @@ void ServerConfig::ifEmptySetDef()
 
 std::ostream &operator<<(std::ostream &os, const ServerConfig &conf)
 {
-    std::cout << "is_default : " << conf.is_default << std::endl;
-    std::cout << "listen : " << conf.listen << std::endl;
-    std::cout << "host : " << conf.host << std::endl;
-    WebServeUtils::setStringIter it = conf.serverNames.begin();
-    std::cout << "ServerNames : ";
-    while (it != conf.serverNames.end())
-    {
-        std::cout << "<" << *it << "> ";
-        it++;
-    }
-    std::cout << std::endl;
-    std::cout << "root : " << conf.root << std::endl;
-    std::cout << "clientMaxBodySize : " << conf.ClientMaxBodySize << std::endl;
+    os << "ServerConfig:\n";
+    os << "  listen: " << conf.listen << "\n";
+    os << "  host: " << conf.host << "\n";
 
-    WebServeUtils::mapIntStrIter it1 = conf.errorPage.begin();
-    std::cout << "ErrorPages : " << std::endl;
-    while (it1 != conf.errorPage.end())
+    os << "  serverNames: ";
+    for (std::set<std::string>::const_iterator it = conf.serverNames.begin(); it != conf.serverNames.end(); ++it)
     {
-        std::cout << "\t" << it1->first << " -> " << it1->second << std::endl;
-        it1++;
+        os << *it;
+        if (it != conf.serverNames.end())
+            os << ", ";
     }
-    WebServeUtils::setStringIter it2 = conf.index.begin();
-    std::cout << "index : ";
-    while (it2 != conf.index.end())
+    os << "\n";
+
+    os << "  root: " << conf.root << "\n";
+    os << "  ClientMaxBodySize: " << conf.ClientMaxBodySize << "\n";
+
+    os << "  errorPage:\n";
+    for (std::map<int, std::string>::const_iterator it = conf.errorPage.begin(); it != conf.errorPage.end(); ++it)
     {
-        std::cout << "<" << *it2 << "> ";
-        it2++;
+        os << "    " << it->first << " => " << it->second << "\n";
     }
-    std::cout << std::endl;
-    for (size_t i = 0; i < conf.locations.size(); i++)
-        std::cout << conf.locations[i] << std::endl;
-    return (os);
+
+    os << "  index: ";
+    for (std::set<std::string>::const_iterator it = conf.index.begin(); it != conf.index.end(); ++it)
+    {
+        os << *it;
+        if (it != conf.index.end())
+            os << ", ";
+    }
+    os << "\n";
+
+    os << "  locations:\n";
+    for (size_t i = 0; i < conf.locations.size(); ++i)
+    {
+        // Assuming Location has operator<< implemented
+        os << "    [" << i << "] " << conf.locations[i] << "\n";
+    }
+
+    os << "  is_default: " << (conf.is_default ? "true" : "false") << "\n";
+
+    return os;
 }
+

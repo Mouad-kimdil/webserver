@@ -1,52 +1,70 @@
 
 === Master: Spawning 4 worker processes... ===
 
-Master: Spawned worker process 1185764 (worker #1)
-Master: Spawned worker process 1185765 (worker #2)
-Master: Spawned worker process 1185766 (worker #3)
-Master: Spawned worker process 1185767 (worker #4)
+Master: Spawned worker process 1219002 (worker #1)
+Master: Spawned worker process 1219003 (worker #2)
+Master: Spawned worker process 1219004 (worker #3)
+Child process 1219002 created
+Master: Spawned worker process 1219005 (worker #4)
 Master: All 4 workers spawned successfully
+Child process 1219003 created
+Child 1219003: Event poller reinitialized successfully
+Child 1219003: Re-adding 3 server socket...
+Child 1219003 Adding server socket fd = 6
+Child 1219003: Seccessfully added server socket fd = 6
+Child 1219003 Adding server socket fd = 7
+Child 1219003: Seccessfully added server socket fd = 7
+Child 1219003 Adding server socket fd = 8
+Child 1219003: Seccessfully added server socket fd = 8
+Child 1219003: Event poller initialized, starting worker...
+Child process 1219004 created
+Worker process 1219003 started
+Child 1219004: Event poller reinitialized successfully
+Child 1219004: Re-adding 3 server socket...
+Child 1219004 Adding server socket fd = 6
+Child 1219004: Seccessfully added server socket fd = 6
+Child 1219004 Adding server socket fd = 7
+Child 1219004: Seccessfully added server socket fd = 7
+Child 1219004 Adding server socket fd = 8
+Child 1219004: Seccessfully added server socket fd = 8
+Child 1219004: Event poller initialized, starting worker...
+Worker process 1219004 started
 
 === Master: Monitoring workers... ===
 
-Child process 1185765 created
-Child 1185765: Event poller reinitialized successfully
-Child 1185765: Re-adding 1 server socket...
-Child 1185765 Adding server socket fd = 5
-Child 1185765: Seccessfully added server socket fd = 5
-Child 1185765: Event poller initialized, starting worker...
-Worker process 1185765 started
-Child process 1185764 created
-Child 1185764: Event poller reinitialized successfully
-Child 1185764: Re-adding 1 server socket...
-Child 1185764 Adding server socket fd = 5
-Child 1185764: Seccessfully added server socket fd = 5
-Child 1185764: Event poller initialized, starting worker...
-Worker process 1185764 started
-Child process 1185767 created
-Child 1185767: Event poller reinitialized successfully
-Child 1185767: Re-adding 1 server socket...
-Child 1185767 Adding server socket fd = 5
-Child 1185767: Seccessfully added server socket fd = 5
-Child 1185767: Event poller initialized, starting worker...
-Worker process 1185767 started
-Child process 1185766 created
-Child 1185766: Event poller reinitialized successfully
-Child 1185766: Re-adding 1 server socket...
-Child 1185766 Adding server socket fd = 5
-Child 1185766: Seccessfully added server socket fd = 5
-Child 1185766: Event poller initialized, starting worker...
-Worker process 1185766 started
-Worker process 1185765 shutting down
-Worker process 1185766 shutting down
-Child 1185765: Worker finished, exiting...
-Child 1185766: Worker finished, exiting...
-Worker process 1185767 shutting down
-Child 1185767: Worker finished, exiting...
-Master: Worker 1185765 exited with status 0
+Child 1219002: Event poller reinitialized successfully
+Child 1219002: Re-adding 3 server socket...
+Child 1219002 Adding server socket fd = 6
+Child 1219002: Seccessfully added server socket fd = 6
+Child 1219002 Adding server socket fd = 7
+Child 1219002: Seccessfully added server socket fd = 7
+Child 1219002 Adding server socket fd = 8
+Child 1219002: Seccessfully added server socket fd = 8
+Child 1219002: Event poller initialized, starting worker...
+Worker process 1219002 started
+Child process 1219005 created
+Child 1219005: Event poller reinitialized successfully
+Child 1219005: Re-adding 3 server socket...
+Child 1219005 Adding server socket fd = 6
+Child 1219005: Seccessfully added server socket fd = 6
+Child 1219005 Adding server socket fd = 7
+Child 1219005: Seccessfully added server socket fd = 7
+Child 1219005 Adding server socket fd = 8
+Child 1219005: Seccessfully added server socket fd = 8
+Child 1219005: Event poller initialized, starting worker...
+Worker process 1219005 started
+Worker process 1219005 shutting down
+Worker process 1219002 shutting down
+Child 1219005: Worker finished, exiting...
+Child 1219002: Worker finished, exiting...
+Worker process 1219003 shutting down
+Child 1219003: Worker finished, exiting...
+Worker process 1219004 shutting down
+Child 1219004: Worker finished, exiting...
+Master: Worker 1219002 exited with status 0
 Master: shutdown in progress...
-Master: Worker 1185766 exited with status 0
+Master: Worker 1219003 exited with status 0
 Master: shutdown in progress...
-Worker process 1185764 shutting down
-Child 1185764: Worker finished, exiting...
+Master: Worker 1219005 exited with status 0
+Master: shutdown in progress...
 Master process shutting down

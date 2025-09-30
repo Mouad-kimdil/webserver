@@ -1,4 +1,5 @@
-#include "../includes/Server.hpp"
+#include "Server.hpp"
+#include "Location.hpp"
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -17,13 +18,10 @@ Server::Server(const std::string &ConfigPath) :
     if (ConfigPath.empty()) {
         throw std::runtime_error("Config path cannot be empty");
     }
-    if (!Config::isAttrSet()) {
-        Config::setAllowedAttr();
-    }
-    if (_conf.getConfigList().empty()) {
+    if (_conf.getConfRegister().empty()) {
         throw std::runtime_error("No server configuration found");
     }
-	_conf.printServersConfig();
+	_conf.printConfig();
 }
 
 Server::~Server() {
@@ -31,67 +29,62 @@ Server::~Server() {
 }
 
 void Server::setupSockets() {
-    std::map<std::pair<int, std::string>, std::vector<ServerConfig> > configs = _conf.getConfigList();
-    WebServeUtils::mapConfIter it;
+    const std::set<std::pair<std::string, std::string> > &listen = _conf.getListenPairs();
+    std::set<std::pair<std::string, std::string> >::const_iterator it = listen.begin();
 
-    for (it = configs.begin(); it != configs.end(); it++) {
-        const std::vector<ServerConfig> &serverconfigs = it->second;
-        if (!serverconfigs.empty()) {
-            setupSocket(serverconfigs[0]);
-        }
-    }
+    while (it != listen.end()) {
+		setupSocket(*it);
+		it++;
+	}
 }
 
-void Server::setupSocket(const ServerConfig &config) {
+void Server::setupSocket(const std::pair<std::string, std::string> &param) {
     struct addrinfo hints, *servinfo;
     int sockfd, yes = 1, rv;
+	const char	*node;
 
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
-    
-    if ((rv = getaddrinfo(config.host.c_str(), config.listen.c_str(), &hints, &servinfo)) != 0) {
+
+	if (param.first == "0.0.0.0") {
+		node = NULL;
+	}
+	else {
+		node = param.first.c_str();
+	}
+    if ((rv = getaddrinfo(node, param.second.c_str(), &hints, &servinfo)) != 0) {
         throw std::runtime_error(std::string("getaddrinfo: ") + gai_strerror(rv));
     }
-    
     sockfd = socket(servinfo->ai_family, servinfo->ai_socktype, servinfo->ai_protocol);
     if (sockfd < 0) {
-        freeaddrinfo(servinfo);
-        ThrowIfNegative(sockfd, "socket");
+        throw std::runtime_error("socket failed");
     }
-    
     if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1) {
         close(sockfd);
-        freeaddrinfo(servinfo);
         throw std::runtime_error("setsockopt failed");
     }
-    
     if (bind(sockfd, servinfo->ai_addr, servinfo->ai_addrlen) == -1) {
         close(sockfd);
-        freeaddrinfo(servinfo);
-        ThrowIfNegative(-1, "bind");
+		throw std::runtime_error("bind failed");
     }
-    
     freeaddrinfo(servinfo);
-    
     if (listen(sockfd, BACKLOG) == -1) {
         close(sockfd);
-        ThrowIfNegative(-1, "listen");
+		throw std::runtime_error("listen failed");
     }
-    
     if (fcntl(sockfd, F_SETFL, O_NONBLOCK) == -1) {
         close(sockfd);
-        ThrowIfNegative(-1, "fcntl");
+		throw std::runtime_error("fcntl failed");
     }
     
     if (!_eventPoller.addFd(sockfd, true, false)) {
         close(sockfd);
         throw std::runtime_error("Failed to add server socket to event poller");
     }
-    
-    _serverSockets[sockfd] = std::make_pair(atoi(config.listen.c_str()), config.host);
-    std::cout << "Server listening on " << config.host << ":" << config.listen << std::endl;
+    _serverSockets[sockfd] = std::make_pair(atoi(param.second.c_str()), param.first);
+    std::cout << "Server listening on " << param.first << ":" << param.second << std::endl;
 }
 
 bool Server::isServerSocket(int fd) {
@@ -111,17 +104,14 @@ void Server::acceptNewConnections(int serverFd) {
             }
             break;
         }
-        
         if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1) {
             close(clientFd);
             continue;
         }
-        
         if (!_eventPoller.addFd(clientFd, true, false)) {
             close(clientFd);
             continue;
         }
-        
         ClientConnection conn;
         conn.fd = clientFd;
         conn.serverFd = serverFd;
@@ -130,7 +120,6 @@ void Server::acceptNewConnections(int serverFd) {
         conn.keepAlive = false;
         conn.requestCount = 0;
         conn.writeOffset = 0;
-        
         _connections[clientFd] = conn;
         std::cout << "New connection accepted: fd=" << clientFd << std::endl;
     }
@@ -259,13 +248,12 @@ void Server::closeConnection(int clientFd) {
     _connections.erase(clientFd);
     _idleConnections.erase(clientFd);
     close(clientFd);
-    std::cout << "Connection closed: fd=" << clientFd << std::endl;
 }
 
 void Server::ProcessRequest(ClientConnection &conn) {
     try {
         HttpRequest request(conn.readBuffer);
-        ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
+        ServerConfig	config = findServerConfig(conn.serverFd, request.headers["Host"]);
         
         // Check for keep-alive
         std::map<std::string, std::string>::iterator connHeader = request.headers.find("Connection");
@@ -282,7 +270,8 @@ void Server::ProcessRequest(ClientConnection &conn) {
         conn.state = WRITING_RESPONSE;
         _eventPoller.modifyFd(conn.fd, false, true);
         
-    } catch (const std::exception &e) {
+    }
+    catch (const std::exception &e) {
         std::cerr << "Error processing request: " << e.what() << std::endl;
         std::string errorResponse = buildHttpResponse(500, "text/html", 
             "<html><body><h1>500 Internal Server Error</h1></body></html>");
@@ -343,7 +332,6 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
         }
     }
     
-    // Try to open and read the file
     std::ifstream file(filePath.c_str(), std::ios::binary);
     if (!file.is_open()) {
         return buildHttpResponse(404, "text/html", getErrorPage(404, const_cast<ServerConfig&>(config)));
@@ -357,105 +345,64 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
     return buildHttpResponse(200, contentType, content);
 }
 
-std::string Server::handlePostRequest(const std::string &path, const std::string &body, 
-                                      const ServerConfig &config) {
-    (void) config;
-    // Basic POST handling - you can expand this based on your needs
-    std::cout << "POST request to: " << path << std::endl;
-    std::cout << "Body: " << body << std::endl;
-    
-    // Here you would typically:
-    // 1. Check if uploads are allowed
-    // 2. Save uploaded files
-    // 3. Process form data
-    // 4. Execute CGI if needed
-    
-    std::string response = "<html><body><h1>POST Request Received</h1>";
-    response += "<p>Path: " + path + "</p>";
-    response += "<p>Body length: " + WebServeUtils::toString(body.length()) + "</p>";
-    response += "</body></html>";
-    
-    return buildHttpResponse(200, "text/html", response);
+std::string Server::handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config) {
+	(void) path;
+	(void) request;
+	(void) config;
+    // Minimal implementation  
+    return "POST response";
 }
+
 
 Location Server::findLocation(const ServerConfig &config, const std::string &path) {
-    Location bestMatch;
-    size_t bestMatchLength = 0;
-    
-    for (size_t i = 0; i < config.locations.size(); i++) {
-        const Location &loc = config.locations[i];
-        if (path.find(loc.path) == 0) {
-            if (loc.path.length() > bestMatchLength) {
-                bestMatch = loc;
-                bestMatchLength = loc.path.length();
-            }
-        }
-    }
-    
-    // If no location matched, create default
-    if (bestMatchLength == 0) {
-        bestMatch.path = "/";
-        bestMatch.root = config.root;
-        bestMatch.allowedMethods.insert("GET");
-        bestMatch.allowedMethods.insert("POST");
-        bestMatch.index = config.index;
-    }
-    
-    return bestMatch;
+	(void) config;
+	(void) path;
+    Location loc;
+    return loc;
 }
 
-std::string Server::getErrorPage(int statusCode, ServerConfig &config) {
-    std::map<int, std::string>::iterator it = config.errorPage.find(statusCode);
-    if (it != config.errorPage.end()) {
-        std::ifstream file(it->second.c_str());
-        if (file.is_open()) {
-            std::string content((std::istreambuf_iterator<char>(file)), 
-                               std::istreambuf_iterator<char>());
-            file.close();
-            return content;
-        }
-    }
-    
-    // Default error pages
-    std::string title = WebServeUtils::toString(statusCode);
-    if (statusCode == 404) title += " Not Found";
-    else if (statusCode == 403) title += " Forbidden";
-    else if (statusCode == 405) title += " Method Not Allowed";
-    else if (statusCode == 500) title += " Internal Server Error";
-    
-    return "<html><body><h1>" + title + "</h1></body></html>";
+std::string	Server::getErrorPage(int statusCode, ServerConfig &config) {
+	std::map<int, std::string>::iterator it = config.errorPage.find(statusCode);
+	if (it != config.errorPage.end()) {
+		std::ifstream file(it->second.c_str());
+		if (file.is_open()) {
+			std::string	content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+			file.close();
+			return (content);
+		}
+	}
+	std::ostringstream oss;
+	oss << statusCode;
+	return ("<html><body><h1>Error " + oss.str() + "</h1></body></html>");
 }
 
-ServerConfig Server::findServerConfig(int serverFd, const std::string &hostHeader) {
-    std::pair<int, std::string> serverInfo = _serverSockets[serverFd];
-    std::pair<int, std::string> key = std::make_pair(serverInfo.first, serverInfo.second);
+ServerConfig	Server::findServerConfig(int serverFd, const std::string &hostHeader) {
+	std::pair<int, std::string> serverInfo = _serverSockets[serverFd];
+	std::ostringstream portStr;
+	portStr << serverInfo.first;
+	std::pair<std::string, std::string> key = std::make_pair(serverInfo.second, portStr.str());
 
-    std::map<std::pair<int, std::string>, std::vector<ServerConfig> >::const_iterator it = 
-        _conf.getConfigList().find(key);
-    
-    if (it == _conf.getConfigList().end()) {
-        throw std::runtime_error("Server configuration not found");
-    }
+	std::map<std::pair<std::string, std::string>, std::vector<ServerConfig> >::const_iterator it = _conf.getConfRegister().find(key);
+	if (it == _conf.getConfRegister().end()) {
+		throw std::runtime_error("Server configuration not found");
+	}
 
-    const std::vector<ServerConfig> &configs = it->second;
-    if (hostHeader.empty() || configs.size() == 1) {
-        return configs[0];
-    }
-    
-    std::string hostName = hostHeader;
-    size_t colonPos = hostName.find(':');
-    if (colonPos != std::string::npos) {
-        hostName = hostName.substr(0, colonPos);
-    }
-    
-    for (size_t i = 0; i < configs.size(); i++) {
-        const ServerConfig &config = configs[i];
-        if (config.serverNames.find(hostName) != config.serverNames.end()) {
-            return config;
-        }
-    }
-    
-    return configs[0];
+	const std::vector<ServerConfig>	&configs = it->second;
+	if (hostHeader.empty() || configs.size() == 1) {
+		return (configs[0]);
+	}
+	std::string	hostName = hostHeader;
+	size_t		colonPos = hostName.find(':');
+	if (colonPos != std::string::npos) {
+		hostName = hostName.substr(0, colonPos);
+	}
+	for (size_t i = 0; i < configs.size(); i++) {
+		const ServerConfig	&config = configs[i];
+		if (config.serverNames.find(hostName) != config.serverNames.end()) {
+			return (config);
+		}
+	}
+	return (configs[0]);
 }
 
 std::string Server::getStatusLine(int statusCode) {
@@ -486,12 +433,12 @@ std::string Server::serverRequest(const ServerConfig &config, const Location *lo
     return "Server response";
 }
 
-std::string Server::buildHttpResponse(int statusCode, const std::string &contentType, 
-                                      const std::string &body) {
+std::string Server::buildHttpResponse(int statusCode, const std::string &contentType, const std::string &body) {
     std::string response = getStatusLine(statusCode);
     response += "Content-Type: " + contentType + "\r\n";
-    response += "Content-Length: " + WebServeUtils::toString(body.length()) + "\r\n";
-    response += "Connection: close\r\n";
+    std::ostringstream oss;
+    oss << body.length();
+    response += "Content-Length: " + oss.str() + "\r\n";
     response += "\r\n";
     response += body;
     return response;
