@@ -2,7 +2,8 @@
 
 int main( void ) {
 	try {
-		Server server("config.conf");
+		Config::setAllowedAttr();
+		Server server("configs/default.conf");
 		server.init();
 		server.run();
 	} catch (const std::exception& e) {

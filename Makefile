@@ -5,7 +5,9 @@ INCDIR = includes
 OBJDIR = obj
 
 SOURCES = src/Client.cpp src/EventPoller.cpp src/main.cpp src/Server.cpp src/utils.cpp \
-			src/http/HttpRequest.cpp 
+			src/http/HttpRequest.cpp src/http/httpResponse.cpp \
+			Parse/Config.cpp Parse/Location.cpp Parse/ServerConfig.cpp \
+			utils/WebServeUtils.cpp utils/exception.cpp 
 OBJECTS = $(SOURCES:%.cpp=$(OBJDIR)/%.o)
 DEPS = $(patsubst %.o,%.d, $(OBJECTS))
 OBJSUB = $(dir $(SOURCES:%.cpp=$(OBJDIR)/%))
