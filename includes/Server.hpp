@@ -28,6 +28,8 @@
 
 #define BACKLOG 128
 #define	BUFFER_SIZE 4096
+#define	SERVER_LOG "server.log"
+#define SERVER_ERR_LOG "server_error.log"
 
 enum ConnectionState {
 	READING_HEADERS,
@@ -108,7 +110,8 @@ class Server {
 		bool								isMaster;
 
 		// log file
-		bool								_logsInitialized;
+		std::ofstream						file;
+		void								logMessage(std::ostringstream &oss);
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();
