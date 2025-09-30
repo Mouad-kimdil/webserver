@@ -16,19 +16,14 @@ EventPoller::~EventPoller() {
 }
 
 void EventPoller::reinit() {
-	// Close old epoll fd if valid
 	if (epollFd >= 0) {
 		close(epollFd);
 	}
-	
-	// Create new epoll fd
 	epollFd = epoll_create1(0);
 	if (epollFd < 0) {
 		std::cerr << "reinit: epoll_create1 failed: " << strerror(errno) << std::endl;
 		throw std::runtime_error("Failed to create epoll fd");
 	}
-	
-	std::cout << "EventPoller reinitialized with epoll fd=" << epollFd << std::endl;
 }
 
 bool EventPoller::isValid() const {

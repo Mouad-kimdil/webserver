@@ -11,6 +11,7 @@
 #endif
 
 #include <vector>
+#include <errno.h>
 #include <unistd.h>
 #include <cstring>
 #include <fcntl.h>

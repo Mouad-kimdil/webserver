@@ -5,7 +5,6 @@
 volatile sig_atomic_t g_shutdown = 0;
 
 void signalHandler(int sig) {
-	std::cout << "=== sigHandler ===" << std::endl;
     if (sig == SIGINT || sig == SIGTERM) {
         g_shutdown = 1;
     }
@@ -13,7 +12,7 @@ void signalHandler(int sig) {
 
 Server::Server(const std::string &ConfigPath) :
     _configPath(ConfigPath), _conf(ConfigPath),
-    _eventPoller(), numWorkers(4), isMaster(true), _logsInitialized(false)
+    _eventPoller(), numWorkers(4), isMaster(true), file(SERVER_LOG)
 {
     if (ConfigPath.empty()) {
         throw std::runtime_error("Config path cannot be empty");
@@ -532,249 +531,180 @@ void Server::init() {
     signal(SIGPIPE, SIG_IGN);
 }
 
-void Server::spawnWorkers() {
-	std::string fileName = "server.log";
-    std::string errFileName = "server_error.log";
-
-    if (isMaster && !_logsInitialized) {
-        {
-            std::ofstream t(fileName, std::ios::trunc);
-            std::ofstream te(errFileName, std::ios::trunc);
-            // closed on scope exit
-        }
-        _logsInitialized = true;
-    }
-	std::ofstream file(fileName, std::ios::app);
-    std::ofstream errFile(errFileName, std::ios::app);
-
-    if (!file.is_open()) {
-        std::cerr << "failed to open file " << fileName << std::endl;
-    }
-    if (!errFile.is_open()) {
-        std::cerr << "failed to open error file " << errFileName << std::endl;
-    }
-    file << "=== Master: Spawning " << numWorkers << " worker processes... ===" << std::endl;
-    for (int i = 0; i < numWorkers; i++) {
-        pid_t pid = fork();
-        
-        if (pid == -1) {
-            std::string err = strerror(errno);
-            std::cerr << "Master: fork() failed: " << err << std::endl;
-            if (errFile.is_open()) {
-				errFile << "Master: fork() failed: " << err << std::endl;
-			}
-            throw std::runtime_error("fork failed");
-        }
-        else if (pid == 0) {
-			if (file.is_open()) {
-				file << "Child process " << getpid() << " created" << std::endl;
-			}
-            isMaster = false;
-            workerPids.clear();
-			if (file.is_open()) {
-				file << "Child " << getpid() << ": Reinitializing event poller..." << std::endl;
-			}
-            try {
-                _eventPoller.reinit();
-				if (file.is_open()) {
-					file << "Child " << getpid() << ": Event poller reinitialized successfully" << std::endl;
-				}
-            }
-			catch (const std::exception &e) {
-                std::string what = e.what();
-                std::cerr << "Child " << getpid() << ": Failed to reinit event poller: " << what << std::endl;
-                if (errFile.is_open()) {
-					errFile << "Child " << getpid() << ": Failed to reinit event poller: " << what << std::endl;
-				}
-                exit(EXIT_FAILURE);
-            }
-            
-            if (!_eventPoller.isValid()) {
-                std::string msg = "Child " + std::to_string(getpid()) + ": Event poller is invalid after reinit!";
-                std::cerr << msg << std::endl;
-                if (errFile.is_open()) {
-					errFile << msg << std::endl;
-				}
-                exit(EXIT_FAILURE);
-            }
-			if (file.is_open()) {
-				file << "Child " << getpid() << ": Re adding " << _serverSockets.size() << " server socket..." << std::endl;
-			}
-            for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
-                 it != _serverSockets.end(); ++it)
-			{
-                if (file.is_open()) {
-					file << "Child " << getpid() << " Adding server socket fd=" << it->first << std::endl;
-				}
-                if (!_eventPoller.addFd(it->first, true, false)) {
-                    std::string msg = "Child " + std::to_string(getpid()) + ": FAILED to add server socket fd=" + std::to_string(it->first);
-                    std::cerr << msg << std::endl;
-                    if (errFile.is_open()) {
-						errFile << msg << std::endl;
-					}
-                    exit(EXIT_FAILURE);
-                }
-				else {
-					if (file.is_open()) {
-						file << "Child " << getpid() << ": Successfully added server socket fd=" << it->first << std::endl;
-					}
-                }
-            }
-            if (file.is_open()) {
-				file << "Child " << getpid() << ": Event poller initialized, starting worker..." << std::endl;
-			}
-            runWorker();
-            if (file.is_open()) {
-				file << "Child " << getpid() << ": Worker finished, exiting..." << std::endl;
-			}
-            exit(EXIT_SUCCESS);
-        }
-        
-        workerPids.push_back(pid);
-		if (file.is_open()) {
-			file << "Master: Spawned worker process " << pid << " (worker #" << (i + 1) << ")" << std::endl;
-		}
-    }
-    if (file.is_open()) {
-		file << "Master: All " << numWorkers << " workers spawned successfully" << std::endl;
+void	Server::logMessage(std::ostringstream &oss) {
+	if (file.is_open()) {
+		file << oss.str() << std::endl;
 	}
+	oss.str("");
+	oss.clear();
+}
+
+void	Server::spawnWorkers() {
+	std::ostringstream	oss;
+	pid_t				pid;
+
+	oss << "=== Master: Spawning " << numWorkers << " worker processes... ===\n";
+	logMessage(oss);
+	for (int i = 0; i < numWorkers; i++) {
+		pid = fork();
+		
+		if (pid == -1) {
+			throw std::runtime_error("fork failed");
+		}
+		else if (pid == 0) {
+			oss << "Child process " << getpid() << " created";
+			logMessage(oss);
+			isMaster = false;
+			workerPids.clear();
+			try {
+				_eventPoller.reinit();
+				oss << "Child " << getpid() << ": Event poller reinitialized successfully";
+				logMessage(oss);
+			}
+			catch (const std::exception &e) {
+				oss << "Child " << getpid() << ": Failed to reinit event poller: " << e.what();
+				logMessage(oss);
+				exit(EXIT_FAILURE);
+			}
+			if (!_eventPoller.isValid()) {
+				oss << "Child " << getpid() << ": Event poller is invalid after reinit!";
+				logMessage(oss);
+				exit(EXIT_FAILURE);
+			}
+			oss << "Child " << getpid() << ": Re-adding " << _serverSockets.size() << " server socket...";
+			logMessage(oss);
+			for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
+				 it != _serverSockets.end(); ++it)
+			{
+				oss << "Child " << getpid() << " Adding server socket fd = " << it->first;
+				logMessage(oss);
+				if (!_eventPoller.addFd(it->first, true, false)) {
+					oss << "Child " << getpid() << ": Failed to add server socket fd = " << it->first;
+					logMessage(oss);
+					exit(EXIT_FAILURE);
+				}
+				else {
+					oss << "Child " << getpid() << ": Seccessfully added server socket fd = " << it->first;
+					logMessage(oss);
+				}
+			}
+			oss << "Child " << getpid() << ": Event poller initialized, starting worker...";
+			logMessage(oss);
+			runWorker();
+			oss << "Child " << getpid() << ": Worker finished, exiting...";
+			logMessage(oss);
+			exit(EXIT_SUCCESS);
+		}
+		
+		workerPids.push_back(pid);
+		oss << "Master: Spawned worker process " << pid << " (worker #" << (i + 1) << ")";
+		logMessage(oss);
+	}
+	oss << "Master: All " << numWorkers << " workers spawned successfully";
+	logMessage(oss);
 }
 
 void	Server::monitorWorkers() {
-    std::string fileName = "server.log";
-    std::string errFileName = "server_error.log";
-    if (isMaster && !_logsInitialized) {
-        {
-            std::ofstream t(fileName, std::ios::trunc);
-            std::ofstream te(errFileName, std::ios::trunc);
-        }
-        _logsInitialized = true;
-    }
-    std::ofstream file(fileName, std::ios::app);
-    std::ofstream errFile(errFileName, std::ios::app);
-    if (!file.is_open()) {
-        std::cerr << "failed to open file " << fileName << std::endl;
-    }
-    if (!errFile.is_open()) {
-        std::cerr << "failed to open error file " << errFileName << std::endl;
-    }
-    file << "=== Master: Monitoring workers... ===" << std::endl;
-    while (!g_shutdown) {
-        sleep(1);
-        for (size_t i = 0; i < workerPids.size(); i++) {
-            int status;
-            pid_t result = waitpid(workerPids[i], &status, WNOHANG);
-            if (result > 0) {
-                if (WIFEXITED(status)) {
-                    if (file.is_open()) {
-						file << "Master: Worker " << workerPids[i] << " exited with status " << WEXITSTATUS(status) << std::endl;
-					}
-                }
-                else if (WIFSIGNALED(status)) {
-                    if (file.is_open()) {
-						file << "Master: Worker " << workerPids[i] << " killed by signal " << WTERMSIG(status) << std::endl;
-					}
-                    if (errFile.is_open()) {
-						errFile << "Master: Worker " << workerPids[i] << " killed by signal " << WTERMSIG(status) << std::endl;
-					}
-                }
-                if (g_shutdown) {
-                    if (file.is_open()) {
-						file << "Master: Shutdown in progress..." << std::endl;
-					}
-                    continue ;
-                }
-                if (file.is_open()) {
-					file << "==== Respawning Workers ====\n";
+	std::ostringstream	oss;
+	int					status;
+	pid_t				result;
+	pid_t				newPid;
+
+	oss << "\n=== Master: Monitoring workers... ===\n";
+	logMessage(oss);
+	while (!g_shutdown) {
+		sleep(1);
+		for (size_t i = 0; i < workerPids.size(); i++) {
+			result = waitpid(workerPids[i], &status, WNOHANG);
+			if (result > 0) {
+				if (WIFEXITED(status)) {
+					oss << "Master: Worker " << workerPids[i] << " exited with status " << WEXITSTATUS(status);
+					logMessage(oss);
 				}
-                if (file.is_open()) {
-					file << "Master: worker " << workerPids[i] << " died, respawning..." << std::endl;
+				else if (WIFSIGNALED(status)) {
+					oss << "Master: Worker " << workerPids[i] << " killed by signal " << WTERMSIG(status);
+					logMessage(oss);
 				}
-                pid_t newPid = fork();
-                if (newPid == -1) {
-                    std::string err = strerror(errno);
-                    if (errFile.is_open()) {
-						errFile << "Master: Failed to respawn worker: " << err << std::endl;
+				if (g_shutdown) {
+					oss << "Master: shutdown in progress...";
+					logMessage(oss); 
+					continue ;
+				}
+				oss << "=== Respawning Workers ===";
+				logMessage(oss);
+				oss << "Master: worker " << workerPids[i] << " died, respawning...";
+				logMessage(oss);
+				newPid = fork();
+				if (newPid == -1) {
+					oss << "Master: Failed to respawn worker: " << strerror(errno);
+					logMessage(oss);
+					continue ;
+				}
+				else if (newPid == 0) {
+					oss << "Respawned child process " << getpid() << " created";
+					logMessage(oss);
+					isMaster = false;
+					workerPids.clear();
+					try {
+						_eventPoller.reinit();
+						oss << "Respawned child " << getpid() << ": Event poller reinitialized";
+						logMessage(oss);
 					}
-                    std::cerr << "Master: Failed to respawn worker: " << err << std::endl;
-                    continue;
-                }
-                else if (newPid == 0) {
-                    if (file.is_open()) {
-						file << "Respawned child process " << getpid() << " created" << std::endl;
+					catch (const std::exception& e) {
+						oss << "Respawned child " << getpid() << ": Failed to reinit " << e.what();
+						logMessage(oss);
+						exit(EXIT_FAILURE);
 					}
-                    isMaster = false;
-                    workerPids.clear();
-                    try {
-                        _eventPoller.reinit();
-                        if (file.is_open()) {
-							file << "Respawned child " << getpid() << ": Event poller reinitialized" << std::endl;
+					oss << "Respawned child " << getpid() << ": Re-adding server sockets...";
+					logMessage(oss);
+					for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
+						 it != _serverSockets.end(); ++it)
+					{
+						if (!_eventPoller.addFd(it->first, true, false)) {
+							oss << "Respawned child failed to add server socket fd = " << it->first;
+							logMessage(oss);
+							exit(EXIT_FAILURE);
 						}
-                    }
-                    catch (const std::exception& e) {
-                        std::string what = e.what();
-                        if (errFile.is_open()) {
-							errFile << "Respawned child " << getpid() << ": Failed to reinit: " << what << std::endl;
+						else {
+							oss << "Respawned child " << getpid() << ": Successfully added server socket fd = " << it->first;
+							logMessage(oss);
 						}
-                        exit(EXIT_FAILURE);
-                    }
-                    if (file.is_open()) {
-						file << "Respawned child " << getpid() << ": Re-adding server sockets..." << std::endl;
 					}
-                    for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
-                         it != _serverSockets.end(); ++it)
-                    {
-                        if (!_eventPoller.addFd(it->first, true, false)) {
-                            if (errFile.is_open()) {
-								errFile << "Respawned worker failed to add server socket fd=" << it->first << std::endl;
-							}
-                            exit(EXIT_FAILURE);
-                        }
-                        else {
-                            if (file.is_open()) {
-								file << "Respawned child " << getpid() << ": Successfully added server socket fd=" << it->first << std::endl;
-							}
-                        }
-                    }
-                    if (file.is_open()) {
-						file << "Respawned child " << getpid() << ": Starting worker...." << std::endl;
-					}
-                    runWorker();
-                    exit(EXIT_SUCCESS);
-                }
-                workerPids[i] = newPid;
-                if (file.is_open()) {
-					file << "Master: Respawned worker process: " << newPid << std::endl;
+					oss << "Respawned child " << getpid() << ": Starting worker...";
+					logMessage(oss);
+					runWorker();
+					exit(EXIT_SUCCESS);
 				}
-            }
-        }
-    }
-    if (file.is_open()) {
-		file << "Master: Monitor loop exiting, g_shutdown=" << g_shutdown << std::endl;
-	}
-    if (errFile.is_open()) {
-		errFile << "Master: Monitor loop exiting, g_shutdown=" << g_shutdown << std::endl;
+				workerPids[i] = newPid;
+				oss << "Master: Respawned worker process: " << newPid;
+				logMessage(oss);
+			}
+		}
 	}
 }
 
 void Server::runMaster() {
-    std::cout << "Master process started" << std::endl;
-    spawnWorkers();
-    monitorWorkers();
-    
-    // Shutdown workers
+	std::ostringstream	oss;
+
+	logMessage(oss);
+	spawnWorkers();
+	monitorWorkers();
+		
     for (size_t i = 0; i < workerPids.size(); i++) {
         kill(workerPids[i], SIGTERM);
         waitpid(workerPids[i], NULL, 0);
     }
-    std::cout << "Master process shutting down" << std::endl;
+	oss << "Master process shutting down";
+	logMessage(oss);
 }
 
 void Server::runWorker() {
-    std::cout << "Worker process " << getpid() << " started" << std::endl;
+	std::ostringstream	oss;
+
+	oss << "Worker process " << getpid() << " started";
+	logMessage(oss);
     std::vector<Event> events;
 
-	std::cout << "g_shutdown value: " << g_shutdown << std::endl;
     while (!g_shutdown) {
         int n = _eventPoller.waitEvent(events, 100);
         
@@ -806,13 +736,13 @@ void Server::runWorker() {
         // cleanupIdleConnections();
     }
     
-    // Clean shutdown
     std::map<int, ClientConnection>::iterator it = _connections.begin();
     while (it != _connections.end()) {
         closeConnection(it->first);
         it = _connections.begin();
     }
-    std::cout << "Worker process " << getpid() << " shutting down" << std::endl;
+	oss << "Worker process " << getpid() << " shutting down";
+	logMessage(oss);
 }
 
 void Server::run() {
