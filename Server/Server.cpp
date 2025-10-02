@@ -350,7 +350,7 @@ std::string Server::handlePostRequest(const std::string &path, const std::string
 	(void) request;
 	(void) config;
     // Minimal implementation  
-    return "POST response";
+    return ("POST response");
 }
 
 
@@ -381,12 +381,11 @@ ServerConfig	Server::findServerConfig(int serverFd, const std::string &hostHeade
 	std::ostringstream portStr;
 	portStr << serverInfo.first;
 	std::pair<std::string, std::string> key = std::make_pair(serverInfo.second, portStr.str());
-
 	std::map<std::pair<std::string, std::string>, std::vector<ServerConfig> >::const_iterator it = _conf.getConfRegister().find(key);
+
 	if (it == _conf.getConfRegister().end()) {
 		throw std::runtime_error("Server configuration not found");
 	}
-
 	const std::vector<ServerConfig>	&configs = it->second;
 	if (hostHeader.empty() || configs.size() == 1) {
 		return (configs[0]);
