@@ -13,7 +13,7 @@ void signalHandler(int sig) {
 
 Server::Server(const std::string &ConfigPath) :
     _configPath(ConfigPath), _conf(ConfigPath),
-    _eventPoller(), numWorkers(4), isMaster(true), file(SERVER_LOG)
+    _eventPoller(), numWorkers(4), isMaster(true), LB(3, 5), file(SERVER_LOG)
 {
     if (ConfigPath.empty()) {
         throw std::runtime_error("Config path cannot be empty");
@@ -251,28 +251,50 @@ void Server::closeConnection(int clientFd) {
 }
 
 void Server::ProcessRequest(ClientConnection &conn) {
+    std::string selectedBackend;
+    
     try {
         HttpRequest request(conn.readBuffer);
-        ServerConfig	config = findServerConfig(conn.serverFd, request.headers["Host"]);
         
-        // Check for keep-alive
-        std::map<std::string, std::string>::iterator connHeader = request.headers.find("Connection");
-        if (connHeader != request.headers.end()) {
-            conn.keepAlive = (connHeader->second == "keep-alive");
+        // Use load balancer to select backend
+        selectedBackend = LB.pick();
+        std::cout << "Request -> Backend: " << selectedBackend << std::endl;
+        if (selectedBackend.empty()) {
+            // No backends available
+            conn.writeBuffer = buildHttpResponse(503, "text/html", 
+                "<html><body><h1>503 Service Unavailable</h1></body></html>");
+            conn.keepAlive = false;
         } else {
-            conn.keepAlive = (request.requestLine.version == "HTTP/1.1");
+            // Process request with selected backend
+            ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
+            
+            // Check for keep-alive
+            std::map<std::string, std::string>::iterator connHeader = request.headers.find("Connection");
+            if (connHeader != request.headers.end()) {
+                conn.keepAlive = (connHeader->second == "keep-alive");
+            } else {
+                conn.keepAlive = (request.requestLine.version == "HTTP/1.1");
+            }
+            
+            std::string response = generateResponse(request, config);
+            conn.writeBuffer = response;
+            
+            // Record success for the selected backend
+            LB.recordSuccess(selectedBackend);
         }
         
-        std::string response = generateResponse(request, config);
-        
-        conn.writeBuffer = response;
         conn.writeOffset = 0;
         conn.state = WRITING_RESPONSE;
         _eventPoller.modifyFd(conn.fd, false, true);
         
-    }
-    catch (const std::exception &e) {
+    } catch (const std::exception &e) {
         std::cerr << "Error processing request: " << e.what() << std::endl;
+        
+        // Record failure if we had selected a backend
+        if (!selectedBackend.empty()) {
+            LB.recordFailure(selectedBackend);
+        }
+        
         std::string errorResponse = buildHttpResponse(500, "text/html", 
             "<html><body><h1>500 Internal Server Error</h1></body></html>");
         conn.writeBuffer = errorResponse;
@@ -282,6 +304,40 @@ void Server::ProcessRequest(ClientConnection &conn) {
         _eventPoller.modifyFd(conn.fd, false, true);
     }
 }
+
+
+// void Server::ProcessRequest(ClientConnection &conn) {
+//     try {
+//         HttpRequest request(conn.readBuffer);
+//         ServerConfig	config = findServerConfig(conn.serverFd, request.headers["Host"]);
+        
+//         // Check for keep-alive
+//         std::map<std::string, std::string>::iterator connHeader = request.headers.find("Connection");
+//         if (connHeader != request.headers.end()) {
+//             conn.keepAlive = (connHeader->second == "keep-alive");
+//         } else {
+//             conn.keepAlive = (request.requestLine.version == "HTTP/1.1");
+//         }
+        
+//         std::string response = generateResponse(request, config);
+        
+//         conn.writeBuffer = response;
+//         conn.writeOffset = 0;
+//         conn.state = WRITING_RESPONSE;
+//         _eventPoller.modifyFd(conn.fd, false, true);
+        
+//     }
+//     catch (const std::exception &e) {
+//         std::cerr << "Error processing request: " << e.what() << std::endl;
+//         std::string errorResponse = buildHttpResponse(500, "text/html", 
+//             "<html><body><h1>500 Internal Server Error</h1></body></html>");
+//         conn.writeBuffer = errorResponse;
+//         conn.writeOffset = 0;
+//         conn.state = WRITING_RESPONSE;
+//         conn.keepAlive = false;
+//         _eventPoller.modifyFd(conn.fd, false, true);
+//     }
+// }
 
 std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config) {
     // Find matching location
@@ -350,7 +406,7 @@ std::string Server::handlePostRequest(const std::string &path, const std::string
 	(void) request;
 	(void) config;
     // Minimal implementation  
-    return "POST response";
+    return ("POST response");
 }
 
 
@@ -381,12 +437,11 @@ ServerConfig	Server::findServerConfig(int serverFd, const std::string &hostHeade
 	std::ostringstream portStr;
 	portStr << serverInfo.first;
 	std::pair<std::string, std::string> key = std::make_pair(serverInfo.second, portStr.str());
-
 	std::map<std::pair<std::string, std::string>, std::vector<ServerConfig> >::const_iterator it = _conf.getConfRegister().find(key);
+
 	if (it == _conf.getConfRegister().end()) {
 		throw std::runtime_error("Server configuration not found");
 	}
-
 	const std::vector<ServerConfig>	&configs = it->second;
 	if (hostHeader.empty() || configs.size() == 1) {
 		return (configs[0]);
@@ -473,6 +528,7 @@ std::string Server::getContentType(const std::string &fileName) {
 
 void Server::init() {
     setupSockets();
+    initLoadBalancer();
     signal(SIGINT, signalHandler);
     signal(SIGTERM, signalHandler);
     signal(SIGPIPE, SIG_IGN);
@@ -542,13 +598,31 @@ void	Server::spawnWorkers() {
 			logMessage(oss);
 			exit(EXIT_SUCCESS);
 		}
-		
 		workerPids.push_back(pid);
 		oss << "Master: Spawned worker process " << pid << " (worker #" << (i + 1) << ")";
 		logMessage(oss);
 	}
 	oss << "Master: All " << numWorkers << " workers spawned successfully";
 	logMessage(oss);
+}
+
+// load balancer
+
+void    Server::initLoadBalancer() {
+    if (!_conf.getUpstreams().empty()) {
+        const std::map<std::string, Upstream>   &upstreams = _conf.getUpstreams();
+        if (upstreams.find("backend") != upstreams.end()) {
+            const Upstream  &backend = upstreams.at("backend");
+            for (size_t i = 0; i < backend.servers.size(); i++) {
+                const UpstreamServer    &server = backend.servers[i];
+                std::ostringstream  serverName;
+                serverName << server.host << ":" << server.port;
+                LB.add(serverName.str(), server.weight);
+                std::cout << "Added Backend: " << serverName.str() << std::endl;
+            }
+        }
+        LB.debugPrintState();
+    }
 }
 
 void	Server::monitorWorkers() {
