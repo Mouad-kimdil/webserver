@@ -57,6 +57,7 @@ class ConfigParse
         void checkBraces();
         // checkHealth
         ConfigParse &operator=(const ConfigParse &);
+
     public :
         ConfigParse(const std::string &path);
         ~ConfigParse();
@@ -81,5 +82,4 @@ class ConfigParse
         static std::set<std::string> initServerDirectives();
         static std::set<std::string> initLocationDirectives();
         static std::set<std::string> initHttpMethods();
-
 };
