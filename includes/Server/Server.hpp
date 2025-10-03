@@ -26,7 +26,6 @@
 #include "HttpRequest.hpp"
 #include "ServerConfig.hpp"
 #include "ConfigParse.hpp"
-#include "RoundRobin.hpp"
 
 #define BACKLOG 128
 #define	BUFFER_SIZE 4096
@@ -110,10 +109,6 @@ class Server {
 		int									numWorkers;
 		std::vector<pid_t>					workerPids;
 		bool								isMaster;
-
-		// load balancer
-		RoundRobin							LB;
-		void								initLoadBalancer();
 
 		// log file
 		std::ofstream						file;
