@@ -150,7 +150,6 @@ void ConfigParse::parseGlobalDirs()
     _errorLog = args[0];
 }
 
-
 void ConfigParse::parse()
 {
     while (_i < _tokens.size())
