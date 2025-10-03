@@ -150,6 +150,87 @@ void ConfigParse::parseGlobalDirs()
     _errorLog = args[0];
 }
 
+// start
+
+const std::map<std::string, Upstream>   &ConfigParse::getUpstreams() const {
+    return (_upstreams);
+}
+
+const Upstream  &ConfigParse::getUpstream(const std::string &name) const {
+    std::map<std::string, Upstream>::const_iterator it = _upstreams.begin();
+    if (it == _upstreams.end()) {
+        throw ConfigException("Upstream '" + name + "' not found");
+    }
+    return (it->second);
+}
+
+std::set<std::string>   ConfigParse::initUpstreamDirectives() {
+    std::set<std::string> dirs;
+    dirs.insert("server");
+    return (dirs);
+}
+
+void    ConfigParse::parseUpstreamServer(Upstream &upstream) {
+    UpstreamServer  server;
+
+    if (_i < _tokens.size()) {
+        std::string addr = _tokens[_i];
+        size_t  colonPos = addr.find(":");
+        if (colonPos != std::string::npos) {
+            server.host = addr.substr(0, colonPos);
+            server.port = atoi(addr.substr(colonPos + 1).c_str());
+        }
+        else {
+            server.host = addr;
+            server.port = 80;
+        }
+        _i++;
+    }
+    while (_i < _tokens.size() && _tokens[_i] != ";") {
+        std::string param = _tokens[_i];
+        if (param.find("weight=") == 0) {
+            server.weight = atoi(param.substr(7).c_str());
+            _i++;
+        }
+    }
+    if (_i < _tokens.size() && _tokens[_i] == ";") {
+        _i++;
+        upstream.servers.push_back(server);
+    }
+    else {
+        throw ConfigException("Expected ';' after upstream server directive");
+    }
+}
+
+void    ConfigParse::parseUpstreamBlock() {
+    Upstream    upstream;
+
+    if (_i < _tokens.size()) {
+        upstream.name = _tokens[_i];
+        _i++;
+    }
+    if (_tokens[_i] == "{") {
+        _i++;
+    }
+    else {
+        throw ConfigException("Expected '{' after upstream name");
+    }
+    while (_i < _tokens.size() && _tokens[_i] != "}") {
+        if (_tokens[_i] == "server") {
+            _i++;
+            parseUpstreamServer(upstream);
+        }
+        else {
+            throw ConfigException("Invalid directive in upstream block " + _tokens[_i]);
+        }
+    }
+    if (_tokens[_i] == "}") {
+        _i++;
+        _upstreams[upstream.name] = upstream;
+    }
+}
+
+// end 
 
 void ConfigParse::parse()
 {
@@ -164,6 +245,11 @@ void ConfigParse::parse()
         {
             _i++;
             parseHttpBlock();
+        }
+        // temp
+        else if (_tokens[_i] == "upstream") {
+            _i++;
+            parseUpstreamBlock();
         }
         else
             throw ConfigException("invalid directive in global scope " + _tokens[_i]);
