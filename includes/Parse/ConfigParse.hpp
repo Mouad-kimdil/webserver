@@ -9,7 +9,6 @@
 #include <map>
 #include "WebServeUtils.hpp"
 #include "Logger.hpp"
-#include "Upstream.hpp"
 #include <stack>
 // #include "ServerConfig.hpp"
 
@@ -59,9 +58,6 @@ class ConfigParse
         // checkHealth
         ConfigParse &operator=(const ConfigParse &);
 
-        // temporary parsing for upstream
-        std::map<std::string, Upstream> _upstreams;
-        void    parseUpstreamServer(Upstream &upstream);
     public :
         ConfigParse(const std::string &path);
         ~ConfigParse();
@@ -86,10 +82,4 @@ class ConfigParse
         static std::set<std::string> initServerDirectives();
         static std::set<std::string> initLocationDirectives();
         static std::set<std::string> initHttpMethods();
-
-        // temp for upstream
-        std::set<std::string>   initUpstreamDirectives();
-        void    parseUpstreamBlock();
-        const std::map<std::string, Upstream> &getUpstreams() const;
-        const Upstream  &getUpstream(const std::string &name) const;
 };
