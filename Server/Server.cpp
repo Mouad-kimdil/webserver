@@ -309,40 +309,14 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 }
 
 std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config) {
-    std::string filePath = config.root + path;
-    
-    // Check if it's a directory
-    struct stat st;
-    if (stat(filePath.c_str(), &st) == 0) {
-        if (S_ISDIR(st.st_mode)) {
-            // Try index files
-            for (std::set<std::string>::iterator it = config.index.begin(); 
-                 it != config.index.end(); ++it) {
-                std::string indexPath = filePath + "/" + *it;
-                if (access(indexPath.c_str(), R_OK) == 0) {
-                    filePath = indexPath;
-                    break;
-                }
-            }
-            
-            // If still a directory and autoindex is enabled, generate directory listing
-            // if (stat(filePath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-            //     return generateDirectoryListing(filePath, path);
-            // }
-        }
-    }
-    
-    std::ifstream file(filePath.c_str(), std::ios::binary);
-    if (!file.is_open()) {
-        return buildHttpResponse(404, "text/html", getErrorPage(404, const_cast<ServerConfig&>(config)));
-    }
-    
-    std::string content((std::istreambuf_iterator<char>(file)), 
-                        std::istreambuf_iterator<char>());
-    file.close();
-    
-    std::string contentType = getContentType(filePath);
-    return buildHttpResponse(200, contentType, content);
+	std::cout << "=== Debug Get request ===\n";
+	std::cout << "Request Path: " << path << std::endl;
+	std::cout << "Config root: " << config.root << std::endl;
+	std::cout << "Config host: " << config.host << std::endl;
+	std::cout << "Config listen: " << config.listen << std::endl;
+	std::string	filePath = config.root + path;
+	std::cout << "Final filePath: '" << filePath << "'" << std::endl;
+	return ("/");
 }
 
 std::string Server::handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config) {
