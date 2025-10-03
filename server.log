@@ -1,55 +1,30 @@
-
-=== Master: Spawning 4 worker processes... ===
-
-Master: Spawned worker process 78902 (worker #1)
-Child process 78902 created
-Child 78902: Event poller reinitialized successfully
-Child 78902: Re-adding 3 server socket...
-Child 78902 Adding server socket fd = 6
-Child 78902: Seccessfully added server socket fd = 6
-Child 78902 Adding server socket fd = 7
-Child 78902: Seccessfully added server socket fd = 7
-Child 78902 Adding server socket fd = 8
-Child 78902: Seccessfully added server socket fd = 8
-Child 78902: Event poller initialized, starting worker...
-Worker process 78902 started
-Master: Spawned worker process 78903 (worker #2)
-Master: Spawned worker process 78904 (worker #3)
-Child process 78903 created
-Child 78903: Event poller reinitialized successfully
-Child 78903: Re-adding 3 server socket...
-Child 78903 Adding server socket fd = 6
-Child 78903: Seccessfully added server socket fd = 6
-Child 78903 Adding server socket fd = 7
-Child 78903: Seccessfully added server socket fd = 7
-Child 78903 Adding server socket fd = 8
-Child 78903: Seccessfully added server socket fd = 8
-Child process 78904 created
-Child 78904: Event poller reinitialized successfully
-Child 78903: Event poller initialized, starting worker...
-Worker process 78903 started
-Child 78904: Re-adding 3 server socket...
-Child 78904 Adding server socket fd = 6
-Child 78904: Seccessfully added server socket fd = 6
-Child 78904 Adding server socket fd = 7
-Master: Spawned worker process 78905 (worker #4)
-Child 78904: Seccessfully added server socket fd = 7
-Master: All 4 workers spawned successfully
-
-=== Master: Monitoring workers... ===
-
-Child 78904 Adding server socket fd = 8
-Child 78904: Seccessfully added server socket fd = 8
-Child 78904: Event poller initialized, starting worker...
-Worker process 78904 started
-Child process 78905 created
-Child 78905: Event poller reinitialized successfully
-Child 78905: Re-adding 3 server socket...
-Child 78905 Adding server socket fd = 6
-Child 78905: Seccessfully added server socket fd = 6
-Child 78905 Adding server socket fd = 7
-Child 78905: Seccessfully added server socket fd = 7
-Child 78905 Adding server socket fd = 8
-Child 78905: Seccessfully added server socket fd = 8
-Child 78905: Event poller initialized, starting worker...
-Worker process 78905 started
+[1759530816] Master process 18095 starting...
+[1759530816] === Master: Spawning 4 worker processes... ===
+[1759530816] Master: Spawned worker process 18096 (worker #0)
+[1759530816] Master: Spawned worker process 18097 (worker #1)
+[1759530816] Master: Spawned worker process 18098 (worker #2)
+[1759530816] Master: Spawned worker process 18099 (worker #3)
+[1759530816] Master: All 4 workers spawned successfully
+[1759530816] Master: Monitoring 4 workers...
+[1759530816] Worker 18097 started (worker #1)
+[1759530816] Worker 18097 entering event loop...
+[1759530816] Worker 18096 started (worker #0)
+[1759530816] Worker 18096 entering event loop...
+[1759530816] Worker 18099 started (worker #3)
+[1759530816] Worker 18098 started (worker #2)
+[1759530816] Worker 18098 entering event loop...
+[1759530816] Worker 18099 entering event loop...
+[1759532924] Worker 18098 cleaning up connections...
+[1759532924] Worker 18097 cleaning up connections...
+[1759532924] Worker 18098 shutting down
+[1759532924] Worker 18097 shutting down
+[1759532924] Master: Initiating graceful shutdown...
+[1759532924] Worker 18096 cleaning up connections...
+[1759532924] Worker 18099 cleaning up connections...
+[1759532924] Worker 18096 shutting down
+[1759532924] Worker 18099 shutting down
+[1759532924] Master: Worker 18096 terminated
+[1759532924] Master: Worker 18097 terminated
+[1759532924] Master: Worker 18098 terminated
+[1759532924] Master: Worker 18099 terminated
+[1759532924] Master process shutting down
