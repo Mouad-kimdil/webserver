@@ -309,3 +309,65 @@ std::ostream &operator<<(std::ostream &os, const Location &loc)
     
     return os;
 }
+
+void    Location::printLocationConfig(void) {
+    std::cout << "================================" << std::endl;
+    std::cout << "Location Configuration" << std::endl;
+    std::cout << "================================" << std::endl;
+    
+    std::cout << "Path: " << path << std::endl;
+    std::cout << "Root: " << root << std::endl;
+    
+    std::cout << "Allowed Methods: ";
+    if (allowedMethods.empty()) {
+        std::cout << "(none)";
+    } else {
+        std::set<std::string>::const_iterator it;
+        for (it = allowedMethods.begin(); it != allowedMethods.end(); ++it) {
+            if (it != allowedMethods.begin()) std::cout << ", ";
+            std::cout << *it;
+        }
+    }
+    std::cout << std::endl;
+    
+    std::cout << "Index Files: ";
+    if (index.empty()) {
+        std::cout << "(none)";
+    } else {
+        std::set<std::string>::const_iterator it;
+        for (it = index.begin(); it != index.end(); ++it) {
+            if (it != index.begin()) std::cout << ", ";
+            std::cout << *it;
+        }
+    }
+    std::cout << std::endl;
+    
+    std::cout << "Alias: " << alias << std::endl;
+    std::cout << "Autoindex: " << (autoindex ? "on" : "off") << std::endl;
+    
+    std::cout << "CGI Extensions:" << std::endl;
+    if (cgiExtension.empty()) {
+        std::cout << "  (none)" << std::endl;
+    } else {
+        std::map<std::string, std::string>::const_iterator it;
+        for (it = cgiExtension.begin(); it != cgiExtension.end(); ++it) {
+            std::cout << "  " << it->first << " -> " << it->second << std::endl;
+        }
+    }
+    
+    std::cout << "Upload Path: " << uploadPath << std::endl;
+    
+    std::cout << "Error Pages:" << std::endl;
+    if (errorPage.empty()) {
+        std::cout << "  (none)" << std::endl;
+    } else {
+        std::map<int, std::string>::const_iterator it;
+        for (it = errorPage.begin(); it != errorPage.end(); ++it) {
+            std::cout << "  " << it->first << " -> " << it->second << std::endl;
+        }
+    }
+    
+    std::cout << "Client Max Body Size: " << ClientMaxBodySize << " bytes" << std::endl;
+    std::cout << "Redirect: " << redirect.first << " -> " << redirect.second << std::endl;
+    std::cout << "================================" << std::endl;
+}
