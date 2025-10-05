@@ -42,23 +42,30 @@ enum ConnectionState {
 };
 
 struct ClientConnection {
-	int				fd;
-	int				serverFd;
-	ConnectionState	state;
-	std::string		readBuffer;
-	std::string		writeBuffer;
-	size_t			writeOffset;
-	time_t			lastActivity;
-	bool			keepAlive;
-	long long		contentLength;
-	long long		bodyBytesRead;
-	bool			isChunked;
-	long long		maxBodySize;	
-
-	ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
-						writeOffset(0), lastActivity(0), keepAlive(false),
-						contentLength(-1), bodyBytesRead(0), isChunked(false),
-						maxBodySize(1048576) {}
+    int             fd;
+    int             serverFd;
+    ConnectionState state;
+    std::string     readBuffer;
+    std::string     writeBuffer;
+    size_t          writeOffset;
+    time_t          lastActivity;
+    bool            keepAlive;
+    long long       contentLength;
+    long long       bodyBytesRead;
+    bool            isChunked;
+	size_t			chunkSize;
+    long long       maxBodySize;
+    
+    std::string     headers;        // Parsed headers (separated from body)
+    size_t          headerEndPos;   // Position where headers end
+    std::string     method;         // GET, POST, DELETE
+    std::string     uri;            // /path/to/resource
+    std::string     httpVersion;    // HTTP/1.1
+    
+    ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
+                        writeOffset(0), lastActivity(0), keepAlive(false),
+                        contentLength(-1), bodyBytesRead(0), isChunked(false),
+                        maxBodySize(1048576), headerEndPos(0) {}
 };
 
 class Server {
