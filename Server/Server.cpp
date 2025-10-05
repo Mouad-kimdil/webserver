@@ -149,8 +149,8 @@ void Server::acceptNewConnections(int serverFd) {
 	}
 }
 
-void	Server::handleConnectionRead(int clientFd) {
-	std::map<int, ClientConnection>::iterator	it = _connections.find(clientFd);
+void Server::handleConnectionRead(int clientFd) {
+	std::map<int, ClientConnection>::iterator it = _connections.find(clientFd);
 	if (it == _connections.end()) {
 		return ;
 	}
@@ -162,57 +162,92 @@ void	Server::handleConnectionRead(int clientFd) {
 		return ;
 	}
 	if (bytes == 0) {
+		closeConnection(clientFd);
 		return ;
 	}
-	buffer[bytes] = '\0';
-	conn.readBuffer.append(buffer, bytes);
 	conn.lastActivity = time(NULL);
+	// Check if buffer is getting too large (prevent memory exhaustion)
+	const size_t MAX_HEADER_SIZE = 8192; // 8KB for headers
+	if (conn.state == READING_HEADERS && 
+		conn.readBuffer.length() + bytes > MAX_HEADER_SIZE) {
+		sendErrorAndClose(clientFd, 431); // Request Header Fields Too Large
+		return;
+	}
+	conn.readBuffer.append(buffer, bytes);
 	if (conn.state == READING_HEADERS) {
 		size_t headerEnd = conn.readBuffer.find("\r\n\r\n");
 		if (headerEnd != std::string::npos) {
-			size_t contentLengthPos = conn.readBuffer.find("Content-Length:");
-			if (contentLengthPos != std::string::npos) {
-				size_t valueStart = contentLengthPos + 15;
-				size_t valueEnd = conn.readBuffer.find("\r\n", valueStart);
-				if (valueEnd != std::string::npos) {
-					std::string lengthStr = conn.readBuffer.substr(valueStart, valueEnd - valueStart);
-					int contentLength = atoi(lengthStr.c_str());
-					size_t totalExpected = headerEnd + 4 + contentLength;
-					if (conn.readBuffer.length() >= totalExpected) {
-						conn.state = PROCESSING;
-						ProcessRequest(conn);
-					}
-					else {
-						conn.state = READING_BODY;
-					}
+			// Headers are complete, parse them
+			conn.headers = conn.readBuffer.substr(0, headerEnd);
+			conn.headerEndPos = headerEnd + 4;
+			// Parse request line (first line)
+			size_t firstLineEnd = conn.headers.find("\r\n");
+			if (firstLineEnd != std::string::npos) {
+				std::string requestLine = conn.headers.substr(0, firstLineEnd);
+				std::istringstream iss(requestLine);
+				iss >> conn.method >> conn.uri >> conn.httpVersion;
+			}
+			// Check for Transfer-Encoding: chunked
+			std::string transferEncoding = getHeaderValue(conn.headers, "Transfer-Encoding");
+			if (!transferEncoding.empty() && 
+				transferEncoding.find("chunked") != std::string::npos) {
+				conn.isChunked = true;
+				conn.contentLength = -1;
+				conn.state = READING_BODY;
+				// TODO: Implement chunked reading later
+				return ;
+			}
+			// Parse Content-Length
+			std::string contentLengthStr = getHeaderValue(conn.headers, "Content-Length");
+			if (!contentLengthStr.empty()) {
+				if (!parseContentLength(contentLengthStr, conn.contentLength)) {
+					sendErrorAndClose(clientFd, 400); // Bad Request
+					return ;
 				}
-				else {
+				// Check against max body size IMMEDIATELY
+				if (conn.contentLength > conn.maxBodySize) {
+					sendErrorAndClose(clientFd, 413); // Payload Too Large
+					return ;
+				}
+				// Check if we already have the full body
+				size_t bodyStart = conn.headerEndPos;
+				size_t bodyReceived = conn.readBuffer.length() - bodyStart;
+				conn.bodyBytesRead = bodyReceived;
+				
+				if (bodyReceived >= static_cast<size_t>(conn.contentLength)) {
+					// Complete request received
 					conn.state = PROCESSING;
 					ProcessRequest(conn);
 				}
+				else {
+					// Need more body data
+					conn.state = READING_BODY;
+				}
 			}
 			else {
+				// No Content-Length and no chunked encoding
+				// Request is complete (GET, DELETE, etc.)
+				conn.contentLength = 0;
 				conn.state = PROCESSING;
 				ProcessRequest(conn);
 			}
 		}
 	}
 	else if (conn.state == READING_BODY) {
-		size_t headerEnd = conn.readBuffer.find("\r\n\r\n");
-		size_t contentLengthPos = conn.readBuffer.find("Content-Length:");
-		if (contentLengthPos != std::string::npos && headerEnd != std::string::npos) {
-			size_t valueStart = contentLengthPos + 15;
-			size_t valueEnd = conn.readBuffer.find("\r\n", valueStart);
-			if (valueEnd != std::string::npos) {
-				std::string lengthStr = conn.readBuffer.substr(valueStart, valueEnd - valueStart);
-				int contentLength = atoi(lengthStr.c_str());
-				size_t totalExpected = headerEnd + 4 + contentLength;
-				
-				if (conn.readBuffer.length() >= totalExpected) {
-					conn.state = PROCESSING;
-					ProcessRequest(conn);
-				}
-			}
+		if (conn.isChunked) {
+			// TODO: Handle chunked transfer encoding
+			return ;
+		}
+		size_t bodyStart = conn.headerEndPos;
+		size_t bodyReceived = conn.readBuffer.length() - bodyStart;
+		conn.bodyBytesRead = bodyReceived;
+		if (conn.contentLength > conn.maxBodySize) {
+			sendErrorAndClose(clientFd, 413);
+			return ;
+		}
+		if (bodyReceived >= static_cast<size_t>(conn.contentLength)) {
+			conn.state = PROCESSING;
+			ProcessRequest(conn);
 		}
 	}
 }
