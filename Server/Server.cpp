@@ -142,7 +142,6 @@ void Server::acceptNewConnections(int serverFd) {
 		conn.state = READING_HEADERS;
 		conn.lastActivity = time(NULL);
 		conn.keepAlive = false;
-		conn.requestCount = 0;
 		conn.writeOffset = 0;
 		_connections[clientFd] = conn;
 		std::cout << "Worker " << getpid() << " accepted connection: fd=" << clientFd 
@@ -150,7 +149,7 @@ void Server::acceptNewConnections(int serverFd) {
 	}
 }
 
-void Server::handleConnectionRead(int clientFd) {
+void	Server::handleConnectionRead(int clientFd) {
 	std::map<int, ClientConnection>::iterator	it = _connections.find(clientFd);
 	if (it == _connections.end()) {
 		return ;
@@ -221,11 +220,11 @@ void Server::handleConnectionRead(int clientFd) {
 void Server::handleConnectionWrite(int clientFd) {
 	std::map<int, ClientConnection>::iterator it = _connections.find(clientFd);
 	if (it == _connections.end()) {
-		return;
+		return ;
 	}
 	ClientConnection &conn = it->second;
 	if (conn.writeBuffer.empty() || conn.state != WRITING_RESPONSE) {
-		return;
+		return ;
 	}
 	const char *data = conn.writeBuffer.c_str() + conn.writeOffset;
 	size_t remaining = conn.writeBuffer.length() - conn.writeOffset;
@@ -234,19 +233,19 @@ void Server::handleConnectionWrite(int clientFd) {
 		if (errno != EAGAIN && errno != EWOULDBLOCK) {
 			closeConnection(clientFd);
 		}
-		return;
+		return ;
 	}
 	conn.writeOffset += sent;
 	conn.lastActivity = time(NULL);
 	if (conn.writeOffset >= conn.writeBuffer.length()) {
-		if (conn.keepAlive && conn.requestCount < 100) {
+		if (conn.keepAlive) {
 			conn.readBuffer.clear();
 			conn.writeBuffer.clear();
 			conn.writeOffset = 0;
 			conn.state = READING_HEADERS;
-			conn.requestCount++;
 			_eventPoller.modifyFd(clientFd, true, false);
-		} else {
+		}
+		else {
 			closeConnection(clientFd);
 		}
 	}
@@ -303,6 +302,8 @@ void Server::ProcessRequest(ClientConnection &conn) {
 
 std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config) {
 	Location location = findLocation(config, request.requestLine.uri);
+	std::cout << "=== Location ===" << std::endl;
+	location.printLocationConfig();
 	if (!location.allowedMethods.empty() && 
 		location.allowedMethods.find(request.requestLine.method) == location.allowedMethods.end()) {
 		return (buildHttpResponse(405, "text/html", 
@@ -321,22 +322,70 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 		"<html><body><h1>501 Not Implemented</h1></body></html>"));
 }
 
-std::string	normalize(const std::string &path) {
+static std::string	percentDecode(const std::string &s) {
+	std::string	out;
 
+	for (size_t i = 0; i < s.size(); i++) {
+		if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(s[i + 1]) && std::isxdigit(s[i + 2])) {
+			int hi = std::toupper(s[i + 1]);
+			int lo = std::toupper(s[i + 2]);
+			hi = (hi >= 'A') ? (hi - 'A' + 10) : (hi - '0');
+			lo = (lo >= 'A') ? (lo - 'A' + 10) : (lo - '0');
+			out += static_cast<char>((hi << 4) | lo);
+			i += 2;
+		}
+		else {
+			out += s[i];
+		}
+	}
+	return (out);
+}
+
+std::string	Server::normalize(const std::string &path) {
+	std::vector<std::string>	parts;
+	std::string					segment;
+	std::istringstream			ss(path);
+
+	while (std::getline(ss, segment, '/')) {
+		if (segment.empty() || segment == ".") {
+			continue ;
+		}
+		if (segment == "..") {
+			if (!parts.empty()) {
+				parts.pop_back();
+			}
+			continue ;
+		}
+		parts.push_back(percentDecode(segment));
+	}
+	std::string	result;
+	for (size_t i = 0; i < parts.size(); i++) {
+		result += "/" + parts[i];
+	}
+	if (result.empty()) {
+		result = "/";
+	}
+	return (result);
 }
 
 std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config) {
 	std::string	root = config.root;
+	if (!root.empty() && root[root.size() - 1] == '/') {
+		root.erase(root.size() - 1);
+	}
 	if (root.empty()) {
 		root = "var/www/html";
-	}
-	if (root.size() - 1 && root[root.size() - 1] == '/') {
-		root.erase(root.size() - 1);
 	}
 	std::string	normalizedPath = normalize(path);
 	if (normalizedPath.empty() || normalizedPath[0] != '/') {
 		normalizedPath = std::string("/") + normalizedPath;
 	}
+	std::string	fullPath = root + normalizedPath;
+	struct stat	info;
+	if (stat(fullPath.c_str(), &info)) {
+		
+	}
+	return ("/");
 }
 
 std::string Server::handlePostRequest(const std::string &path, const std::string &body, const ServerConfig &config) {
