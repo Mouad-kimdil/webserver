@@ -27,6 +27,7 @@ struct Location
     void setLocationMaxBodySize(Location &loc, const std::string &str);
     void ifLocationEmptySetDef();
     void setLocationErrPage(Location &loc, const std::vector<std::string> &args);
+    void printLocationConfig(void);
 };
 
 std::ostream &operator<<(std::ostream &os, const Location &loc);

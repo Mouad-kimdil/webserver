@@ -21,6 +21,7 @@
 #include <time.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include "WebServeUtils.hpp"
 #include "EventPoller.hpp"
 #include "HttpRequest.hpp"
@@ -49,10 +50,15 @@ struct ClientConnection {
 	size_t			writeOffset;
 	time_t			lastActivity;
 	bool			keepAlive;
-	int				requestCount;
+	long long		contentLength;
+	long long		bodyBytesRead;
+	bool			isChunked;
+	long long		maxBodySize;	
 
 	ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
-						writeOffset(0), lastActivity(0), keepAlive(false), requestCount(0) {}
+						writeOffset(0), lastActivity(0), keepAlive(false),
+						contentLength(-1), bodyBytesRead(0), isChunked(false),
+						maxBodySize(1048576) {}
 };
 
 class Server {
@@ -99,7 +105,6 @@ class Server {
 
 		//connection management
 		std::map<int, ClientConnection>		_connections;
-		std::set<int>						_idleConnections;
 		// size_t								maxConnections;
 
 		// Event handling
@@ -113,6 +118,16 @@ class Server {
 		// log file
 		std::ofstream						file;
 		void								logMessage(std::ostringstream &oss);
+
+		// new
+
+		std::string	normalize(const std::string &path);
+
+		// utils
+		std::string	trim(const std::string &str);
+		bool		parseContentLength(const std::string &value, long long &result);
+		std::string	getHeaderValue(const std::string &headers, const std::string &headerName);
+		void		sendErrorAndClose(int clientFd, int errorCode);
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();
