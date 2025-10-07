@@ -2,8 +2,6 @@
 
 int main( int ac, char **av ) {
 	std::string ConfigPath;
-
-	std::cerr << "Hamza Zamel, Pilot kay chfer casinowate" << std::endl;
 	if (ac == 1)
 	{
 		ConfigPath = "configs/default.conf";

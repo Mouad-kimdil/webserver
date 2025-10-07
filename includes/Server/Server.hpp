@@ -19,7 +19,6 @@
 #include <string>
 #include <sstream>
 #include <time.h>
-#include <sys/wait.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include "WebServeUtils.hpp"
@@ -110,9 +109,7 @@ class Server {
 
 		std::string							getContentType(const std::string &fileName);
 
-		// worker and master methods
-		void								spawnWorkers();
-		void								monitorWorkers();
+
 
 		// Configuration and state
 		std::string															_configPath;
@@ -125,10 +122,7 @@ class Server {
 		// Event handling
 		EventPoller							_eventPoller;
 
-		// worker and master utils
-		int									numWorkers;
-		std::vector<pid_t>					workerPids;
-		bool								isMaster;
+
 
 
 
@@ -150,8 +144,7 @@ class Server {
 		void						run();
 		void						stop();
 		size_t						getActivateConnections() const;
-		void						runMaster();
-		void						runWorker();
+
 };
 
 void	ThrowIfNegative(int ret, const char *msg);
