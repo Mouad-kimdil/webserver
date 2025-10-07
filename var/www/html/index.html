@@ -1,77 +1,554 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>Welcome to My WebServer</title>
-  <style>
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-      background: #f9fafb;
-      color: #333;
-      display: flex;
-      flex-direction: column;
-      min-height: 100vh;
-    }
-    header {
-      background: #2c3e50;
-      color: white;
-      padding: 20px;
-      text-align: center;
-    }
-    main {
-      flex: 1;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      padding: 40px;
-    }
-    .card {
-      background: white;
-      padding: 40px 60px;
-      border-radius: 12px;
-      box-shadow: 0 8px 20px rgba(0,0,0,0.08);
-      text-align: center;
-      max-width: 600px;
-    }
-    h1 {
-      margin-top: 0;
-      color: #2c3e50;
-      font-size: 2.2em;
-    }
-    p {
-      font-size: 1.1em;
-      margin: 15px 0;
-      color: #555;
-    }
-    code {
-      background: #f4f4f4;
-      padding: 3px 6px;
-      border-radius: 4px;
-      font-family: monospace;
-    }
-    footer {
-      background: #f1f1f1;
-      text-align: center;
-      padding: 15px;
-      font-size: 0.9em;
-      color: #666;
-    }
-  </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebServer Test Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #00bcd4 0%, #0097a7 100%);
+            min-height: 100vh;
+            padding: 40px 20px;
+        }
+        
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: #1a1a2e;
+            border-radius: 16px;
+            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #00e5ff 0%, #00bcd4 100%);
+            color: white;
+            padding: 50px 40px;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .header::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 300px;
+            height: 300px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 50%;
+            transform: translate(30%, -30%);
+        }
+        
+        .header-content {
+            position: relative;
+            z-index: 1;
+        }
+        
+        .header h1 {
+            font-size: 2.8em;
+            margin-bottom: 12px;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+        
+        .header p {
+            font-size: 1.15em;
+            opacity: 0.95;
+            font-weight: 300;
+        }
+        
+        .content {
+            padding: 50px 40px;
+        }
+        
+        .section {
+            margin-bottom: 40px;
+            padding: 35px;
+            background: #16213e;
+            border-radius: 12px;
+            border: 1px solid #2a3f5f;
+            transition: all 0.3s ease;
+        }
+        
+        .section:hover {
+            border-color: #00bcd4;
+            box-shadow: 0 8px 24px rgba(0, 188, 212, 0.2);
+        }
+        
+        .section-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 25px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #2a3f5f;
+        }
+        
+        .section-icon {
+            width: 48px;
+            height: 48px;
+            background: linear-gradient(135deg, #00bcd4 0%, #0097a7 100%);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 16px;
+            box-shadow: 0 4px 12px rgba(0, 188, 212, 0.3);
+        }
+        
+        .section-icon svg {
+            width: 24px;
+            height: 24px;
+            stroke: white;
+            stroke-width: 2;
+            fill: none;
+        }
+        
+        .section h2 {
+            color: #00e5ff;
+            font-size: 1.6em;
+            font-weight: 600;
+            letter-spacing: -0.3px;
+        }
+        
+        form {
+            background: #0f1b2e;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+            border: 1px solid #2a3f5f;
+        }
+        
+        .form-group {
+            margin-bottom: 24px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 10px;
+            color: #00bcd4;
+            font-weight: 600;
+            font-size: 0.95em;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        input[type="text"], 
+        textarea {
+            width: 100%;
+            padding: 14px 16px;
+            border: 2px solid #2a3f5f;
+            border-radius: 8px;
+            font-size: 15px;
+            transition: all 0.3s ease;
+            background: #1a1a2e;
+            font-family: inherit;
+            color: #e0e0e0;
+        }
+        
+        input[type="text"]:focus, 
+        textarea:focus {
+            outline: none;
+            border-color: #00bcd4;
+            background: #16213e;
+            box-shadow: 0 0 0 4px rgba(0, 188, 212, 0.2);
+        }
+        
+        input[type="text"]::placeholder,
+        textarea::placeholder {
+            color: #6a7a8f;
+        }
+        
+        textarea {
+            resize: vertical;
+            min-height: 120px;
+            line-height: 1.6;
+        }
+        
+        button {
+            background: linear-gradient(135deg, #00bcd4 0%, #0097a7 100%);
+            color: white;
+            padding: 14px 32px;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            box-shadow: 0 4px 12px rgba(0, 188, 212, 0.3);
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 188, 212, 0.5);
+            background: linear-gradient(135deg, #00acc1 0%, #00838f 100%);
+        }
+        
+        button:active {
+            transform: translateY(0);
+            box-shadow: 0 2px 8px rgba(0, 188, 212, 0.3);
+        }
+        
+        .get-btn {
+            background: linear-gradient(135deg, #0097a7 0%, #006064 100%);
+            box-shadow: 0 4px 12px rgba(0, 151, 167, 0.3);
+        }
+        
+        .get-btn:hover {
+            background: linear-gradient(135deg, #00838f 0%, #004d40 100%);
+            box-shadow: 0 6px 20px rgba(0, 151, 167, 0.5);
+        }
+        
+        .upload-btn {
+            background: linear-gradient(135deg, #00838f 0%, #004d40 100%);
+            box-shadow: 0 4px 12px rgba(0, 131, 143, 0.3);
+        }
+        
+        .upload-btn:hover {
+            background: linear-gradient(135deg, #006064 0%, #003d33 100%);
+            box-shadow: 0 6px 20px rgba(0, 131, 143, 0.5);
+        }
+        
+        input[type="file"] {
+            width: 100%;
+            padding: 18px;
+            border: 2px dashed #00bcd4;
+            border-radius: 10px;
+            background: #1a1a2e;
+            cursor: pointer;
+            font-size: 14px;
+            color: #00bcd4;
+            transition: all 0.3s ease;
+        }
+        
+        input[type="file"]:hover {
+            border-color: #00e5ff;
+            background: #16213e;
+            border-style: solid;
+        }
+        
+        input[type="file"]::-webkit-file-upload-button {
+            background: linear-gradient(135deg, #00bcd4 0%, #0097a7 100%);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            margin-right: 12px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            transition: all 0.3s ease;
+        }
+        
+        input[type="file"]::-webkit-file-upload-button:hover {
+            background: linear-gradient(135deg, #00acc1 0%, #00838f 100%);
+            transform: translateY(-1px);
+        }
+        
+        .endpoint-info {
+            background: #0f1b2e;
+            padding: 20px;
+            border-radius: 8px;
+            margin-top: 20px;
+            border: 1px solid #2a3f5f;
+        }
+        
+        .endpoint-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 0;
+            border-bottom: 1px solid #2a3f5f;
+        }
+        
+        .endpoint-row:last-child {
+            border-bottom: none;
+        }
+        
+        .endpoint-label {
+            color: #6a7a8f;
+            font-size: 0.9em;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .endpoint-value {
+            color: #00e5ff;
+            font-family: 'Courier New', monospace;
+            font-size: 0.95em;
+            font-weight: 600;
+        }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 24px;
+            margin-top: 40px;
+            padding-top: 40px;
+            border-top: 2px solid #2a3f5f;
+        }
+        
+        .stat-card {
+            background: #16213e;
+            padding: 28px;
+            border-radius: 12px;
+            text-align: center;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            border: 1px solid #2a3f5f;
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .stat-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, #00bcd4 0%, #0097a7 100%);
+        }
+        
+        .stat-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 24px rgba(0, 188, 212, 0.3);
+            border-color: #00bcd4;
+        }
+        
+        .stat-number {
+            font-size: 2.2em;
+            font-weight: 700;
+            background: linear-gradient(135deg, #00e5ff 0%, #00bcd4 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 8px;
+        }
+        
+        .stat-label {
+            color: #6a7a8f;
+            font-weight: 600;
+            font-size: 0.9em;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        @media (max-width: 768px) {
+            body {
+                padding: 20px 10px;
+            }
+            
+            .container {
+                border-radius: 12px;
+            }
+            
+            .header {
+                padding: 35px 25px;
+            }
+            
+            .header h1 {
+                font-size: 2em;
+            }
+            
+            .header p {
+                font-size: 1em;
+            }
+            
+            .content {
+                padding: 30px 20px;
+            }
+            
+            .section {
+                padding: 25px 20px;
+            }
+            
+            form {
+                padding: 20px;
+            }
+            
+            .stats {
+                grid-template-columns: 1fr;
+                gap: 16px;
+            }
+            
+            .endpoint-row {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 8px;
+            }
+        }
+    </style>
 </head>
 <body>
-  <header>
-    <h2>My WebServer</h2>
-  </header>
-  <main>
-    <div class="card">
-      <h1>It Works!</h1>
-      <p>Your webserver is up and running successfully.</p>
-      <p>This is the default <code>index.html</code> page.</p>
+    <div class="container">
+        <div class="header">
+            <div class="header-content">
+                <h1>WebServer Test Dashboard</h1>
+                <p>Test your HTTP server with GET and POST requests</p>
+            </div>
+        </div>
+        
+        <div class="content">
+            <div class="section">
+                <div class="section-header">
+                    <div class="section-icon">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+                            <circle cx="12" cy="10" r="3"/>
+                        </svg>
+                    </div>
+                    <h2>Test GET Request</h2>
+                </div>
+                <form method="GET" action="/test">
+                    <div class="form-group">
+                        <label for="param1">Parameter 1</label>
+                        <input type="text" id="param1" name="param1" placeholder="Enter first parameter" required>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="param2">Parameter 2</label>
+                        <input type="text" id="param2" name="param2" placeholder="Enter second parameter" required>
+                    </div>
+                    
+                    <button type="submit" class="get-btn">Send GET Request</button>
+                </form>
+                <div class="endpoint-info">
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Endpoint</span>
+                        <span class="endpoint-value">/test</span>
+                    </div>
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Method</span>
+                        <span class="endpoint-value">GET</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="section">
+                <div class="section-header">
+                    <div class="section-icon">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M20 6L9 17l-5-5"/>
+                        </svg>
+                    </div>
+                    <h2>Test POST Request</h2>
+                </div>
+                <form method="POST" action="/">
+                    <div class="form-group">
+                        <label for="name">Your Name</label>
+                        <input type="text" id="name" name="name" placeholder="Enter your name" required>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="message">Message</label>
+                        <textarea id="message" name="message" placeholder="Enter your message here..." required></textarea>
+                    </div>
+                    
+                    <button type="submit">Send POST Request</button>
+                </form>
+                <div class="endpoint-info">
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Endpoint</span>
+                        <span class="endpoint-value">/</span>
+                    </div>
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Method</span>
+                        <span class="endpoint-value">POST</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="section">
+                <div class="section-header">
+                    <div class="section-icon">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                            <polyline points="14 2 14 8 20 8"/>
+                            <line x1="16" y1="13" x2="8" y2="13"/>
+                            <line x1="16" y1="17" x2="8" y2="17"/>
+                            <polyline points="10 9 9 9 8 9"/>
+                        </svg>
+                    </div>
+                    <h2>File Viewer</h2>
+                </div>
+                <form method="GET" action="/view">
+                    <div class="form-group">
+                        <label for="file">File Path</label>
+                        <input type="text" id="file" name="file" placeholder="e.g., uploads/upload_123456.dat" required>
+                    </div>
+                    
+                    <button type="submit" class="get-btn">View File</button>
+                </form>
+                <div class="endpoint-info">
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Endpoint</span>
+                        <span class="endpoint-value">/view</span>
+                    </div>
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Method</span>
+                        <span class="endpoint-value">GET</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="section">
+                <div class="section-header">
+                    <div class="section-icon">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="17 8 12 3 7 8"/>
+                            <line x1="12" y1="3" x2="12" y2="15"/>
+                        </svg>
+                    </div>
+                    <h2>File Upload Test</h2>
+                </div>
+                <form method="POST" action="/upload" enctype="multipart/form-data">
+                    <div class="form-group">
+                        <label for="file">Choose File to Upload</label>
+                        <input type="file" id="file" name="file" required>
+                    </div>
+                    
+                    <button type="submit" class="upload-btn">Upload File</button>
+                </form>
+                <div class="endpoint-info">
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Endpoint</span>
+                        <span class="endpoint-value">/upload</span>
+                    </div>
+                    <div class="endpoint-row">
+                        <span class="endpoint-label">Method</span>
+                        <span class="endpoint-value">POST</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="stats">
+                <div class="stat-card">
+                    <div class="stat-number">HTTP/1.1</div>
+                    <div class="stat-label">Protocol Version</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-number">8081</div>
+                    <div class="stat-label">Server Port</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-number">C++</div>
+                    <div class="stat-label">Server Language</div>
+                </div>
+            </div>
+        </div>
     </div>
-  </main>
-  <footer>
-    &copy; 2025 My WebServer. All rights reserved.
-  </footer>
 </body>
 </html>

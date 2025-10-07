@@ -11,7 +11,8 @@ INCDIR = -Iincludes \
 OBJDIR = obj
 
 SOURCES = webserv.cpp Server/Server.cpp Server/EventPoller.cpp Parse/ConfigParse.cpp Utils/WebServeUtils.cpp \
-		Parse/Location.cpp Parse/ServerConfig.cpp Utils/exceptions.cpp Utils/Logger.cpp Request/HttpRequest.cpp 
+		Parse/Location.cpp Parse/ServerConfig.cpp Utils/exceptions.cpp Utils/Logger.cpp Request/HttpRequest.cpp \
+		Server/utils.cpp Request/RequestParser.cpp Response/ResponseBuilder.cpp
 
 OBJECTS = $(SOURCES:%.cpp=$(OBJDIR)/%.o)
 DEPS = $(patsubst %.o,%.d, $(OBJECTS))

@@ -2,7 +2,6 @@
 
 int main( int ac, char **av ) {
 	std::string ConfigPath;
-
 	if (ac == 1)
 	{
 		ConfigPath = "configs/default.conf";

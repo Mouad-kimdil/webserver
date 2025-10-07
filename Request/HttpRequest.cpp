@@ -1,4 +1,5 @@
 #include "HttpRequest.hpp"
+#include "RequestParser.hpp"
 
 void	HttpRequest::parse(const std::string &rawRequest) {
 	std::stringstream	stream(rawRequest);
@@ -8,11 +9,11 @@ void	HttpRequest::parse(const std::string &rawRequest) {
 		if (!line.empty() && line[line.size() - 1] == '\r') {
 			line.erase(line.size() - 1);
 		}
-		std::stringstream r1(line);
-		r1 >> requestLine.method >> requestLine.uri >> requestLine.version;
-		std::cout << "method  : " << requestLine.method << std::endl;
-		std::cout << "uri     : " << requestLine.uri << std::endl;
-		std::cout << "version : " << requestLine.version << std::endl;
+		
+		RequestParser::parseRequestLine(line, 
+										requestLine.method, 
+										requestLine.uri, 
+										requestLine.version);
 	}
 	while (std::getline(stream, line)) {
 		if (line == "\r" || line == "") {
@@ -31,8 +32,7 @@ void	HttpRequest::parse(const std::string &rawRequest) {
 			headers[key] = value;
 		}
 	}
-
-	std::string bodyData;
+	std::string	bodyData;
 	while (std::getline(stream, line)) {
 		if (!line.empty() && line[line.size() - 1] == '\r') {
 			line.erase(line.size() - 1);
@@ -42,4 +42,4 @@ void	HttpRequest::parse(const std::string &rawRequest) {
 	if (!bodyData.empty()) {
 		body = bodyData;
 	}
-} 
+}
