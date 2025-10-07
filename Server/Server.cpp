@@ -2,7 +2,6 @@
 #include "Location.hpp"
 #include "RequestParser.hpp"
 #include "ResponseBuilder.hpp"
-#include <dirent.h>
 #include <sys/stat.h>
 
 volatile sig_atomic_t g_shutdown = 0;
@@ -15,7 +14,7 @@ void signalHandler(int sig) {
 
 Server::Server(const std::string &ConfigPath) :
 	_configPath(ConfigPath), _conf(ConfigPath),
-	_eventPoller(), numWorkers(4), isMaster(true), file(SERVER_LOG)
+	_eventPoller(), numWorkers(4), isMaster(true)
 {
 	if (ConfigPath.empty()) {
 		throw std::runtime_error("Config path cannot be empty");
@@ -23,7 +22,6 @@ Server::Server(const std::string &ConfigPath) :
 	if (_conf.getConfRegister().empty()) {
 		throw std::runtime_error("No server configuration found");
 	}
-	_conf.printConfig();
 }
 
 Server::~Server() {
@@ -72,12 +70,7 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 	}
 		
 	#ifdef SO_REUSEPORT
-		// This is the key for proper load balancing among workers
-		if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes)) == -1) {
-			std::cerr << "Warning: SO_REUSEPORT not supported, using accept mutex instead" << std::endl;
-		} else {
-			std::cout << "SO_REUSEPORT enabled for better worker load distribution" << std::endl;
-		}
+		setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
 	#endif
 		
 	if (bind(sockfd, servinfo->ai_addr, servinfo->ai_addrlen) == -1) {
@@ -99,8 +92,6 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 		throw std::runtime_error("Failed to add server socket to event poller");
 	}
 	_serverSockets[sockfd] = std::make_pair(atoi(param.second.c_str()), param.first);
-	std::cout << "Server listening on " << param.first << ":" << param.second 
-			  << " (fd=" << sockfd << ")" << std::endl;
 }
 
 bool Server::isServerSocket(int fd) {
@@ -136,8 +127,6 @@ void Server::acceptNewConnections(int serverFd) {
 		conn.keepAlive = false;
 		conn.writeOffset = 0;
 		_connections[clientFd] = conn;
-		std::cout << "Worker " << getpid() << " accepted connection: fd=" << clientFd 
-				  << " (total: " << _connections.size() << ")" << std::endl;
 	}
 }
 
@@ -321,8 +310,6 @@ void Server::closeConnection(int clientFd) {
 	_eventPoller.removeFd(clientFd);
 	_connections.erase(clientFd);
 	close(clientFd);
-	std::cout << "Worker " << getpid() << " closed connection: fd=" << clientFd 
-			  << " (remaining: " << _connections.size() << ")" << std::endl;
 }
 
 void	Server::ProcessRequest(ClientConnection &conn) {
@@ -335,9 +322,6 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		}
 		
 		ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
-		std::cout << "Worker " << getpid() << " processing " 
-				  << request.requestLine.method << " " 
-				  << request.requestLine.uri << std::endl;
 		std::map<std::string, std::string>::iterator connHeader = 
 			request.headers.find("Connection");
 		if (connHeader != request.headers.end()) {
@@ -353,7 +337,6 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		_eventPoller.modifyFd(conn.fd, false, true);
 	}
 	catch (const std::exception &e) {
-		std::cerr << "Worker " << getpid() << " - Error: " << e.what() << std::endl;
 		ResponseBuilder builder;
 		std::string errorResponse = builder.setStatusCode(500)
 			.setContentType("text/html")
@@ -702,21 +685,10 @@ void Server::init() {
 	signal(SIGPIPE, SIG_IGN);
 }
 
-void Server::logMessage(std::ostringstream &oss) {
-	if (file.is_open()) {
-		file << "[" << time(NULL) << "] " << oss.str() << std::endl;
-		file.flush();
-	}
-	oss.str("");
-	oss.clear();
-}
+
 
 void Server::spawnWorkers() {
-	std::ostringstream oss;
 	pid_t pid;
-
-	oss << "=== Master: Spawning " << numWorkers << " worker processes... ===";
-	logMessage(oss);
 		
 	for (int i = 0; i < numWorkers; i++) {
 		pid = fork();
@@ -726,8 +698,6 @@ void Server::spawnWorkers() {
 		}
 		else if (pid == 0) {
 			// Child process
-			oss << "Worker " << getpid() << " started (worker #" << i << ")";
-			logMessage(oss);
 			
 			isMaster = false;
 			workerPids.clear();
@@ -736,8 +706,6 @@ void Server::spawnWorkers() {
 			try {
 				_eventPoller.reinit();
 			} catch (const std::exception &e) {
-				oss << "Worker " << getpid() << ": Failed to reinit event poller: " << e.what();
-				logMessage(oss);
 				exit(EXIT_FAILURE);
 			}
 			
@@ -745,8 +713,6 @@ void Server::spawnWorkers() {
 			for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
 				 it != _serverSockets.end(); ++it) {
 				if (!_eventPoller.addFd(it->first, true, false)) {
-					oss << "Worker " << getpid() << ": Failed to add server socket fd=" << it->first;
-					logMessage(oss);
 					exit(EXIT_FAILURE);
 				}
 			}
@@ -758,22 +724,15 @@ void Server::spawnWorkers() {
 		
 		// Parent process
 		workerPids.push_back(pid);
-		oss << "Master: Spawned worker process " << pid << " (worker #" << i << ")";
-		logMessage(oss);
 	}
 		
-	oss << "Master: All " << numWorkers << " workers spawned successfully";
-	logMessage(oss);
+
 }
 
 void Server::monitorWorkers() {
-	std::ostringstream oss;
 	int status;
 	pid_t result;
 	pid_t newPid;
-
-	oss << "Master: Monitoring " << workerPids.size() << " workers...";
-	logMessage(oss);
 		
 	while (!g_shutdown) {
 		sleep(1);
@@ -783,25 +742,15 @@ void Server::monitorWorkers() {
 			
 			if (result > 0) {
 				// Worker died
-				if (WIFEXITED(status)) {
-					oss << "Master: Worker " << workerPids[i] << " exited with status " << WEXITSTATUS(status);
-				} else if (WIFSIGNALED(status)) {
-					oss << "Master: Worker " << workerPids[i] << " killed by signal " << WTERMSIG(status);
-				}
-				logMessage(oss);
 				
 				if (g_shutdown) {
 					continue;
 				}
 				
 				// Respawn worker
-				oss << "Master: Respawning worker to replace " << workerPids[i];
-				logMessage(oss);
 				
 				newPid = fork();
 				if (newPid == -1) {
-					oss << "Master: Failed to respawn worker: " << strerror(errno);
-					logMessage(oss);
 					continue;
 				}
 				else if (newPid == 0) {
@@ -827,25 +776,17 @@ void Server::monitorWorkers() {
 				}
 				
 				workerPids[i] = newPid;
-				oss << "Master: Respawned worker process " << newPid;
-				logMessage(oss);
 			}
 		}
 	}
 }
 
 void Server::runMaster() {
-	std::ostringstream oss;
-		
-	oss << "Master process " << getpid() << " starting...";
-	logMessage(oss);
 		
 	spawnWorkers();
 	monitorWorkers();
 		
 	// Graceful shutdown
-	oss << "Master: Initiating graceful shutdown...";
-	logMessage(oss);
 		
 	for (size_t i = 0; i < workerPids.size(); i++) {
 		kill(workerPids[i], SIGTERM);
@@ -854,22 +795,15 @@ void Server::runMaster() {
 	// Wait for all workers to exit
 	for (size_t i = 0; i < workerPids.size(); i++) {
 		waitpid(workerPids[i], NULL, 0);
-		oss << "Master: Worker " << workerPids[i] << " terminated";
-		logMessage(oss);
 	}
 
-	oss << "Master process shutting down";
-	logMessage(oss);
+
 }
 
 void Server::runWorker() {
-	std::ostringstream oss;
 	std::vector<Event> events;
 	time_t lastCleanup = time(NULL);
 	const int CLEANUP_INTERVAL = 10;
-		
-	oss << "Worker " << getpid() << " entering event loop...";
-	logMessage(oss);
 		
 	while (!g_shutdown) {
 		int n = _eventPoller.waitEvent(events, 100);
@@ -903,15 +837,11 @@ void Server::runWorker() {
 			lastCleanup = now;
 		}
 	}
-	oss << "Worker " << getpid() << " cleaning up connections...";
-	logMessage(oss);
 	std::map<int, ClientConnection>::iterator it = _connections.begin();
 	while (it != _connections.end()) {
 		closeConnection(it->first);
 		it = _connections.begin();
 	}
-	oss << "Worker " << getpid() << " shutting down";
-	logMessage(oss);
 }
 
 void Server::run() {
