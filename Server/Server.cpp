@@ -14,7 +14,7 @@ void signalHandler(int sig) {
 
 Server::Server(const std::string &ConfigPath) :
 	_configPath(ConfigPath), _conf(ConfigPath),
-	_eventPoller(), numWorkers(4), isMaster(true)
+	_eventPoller()
 {
 	if (ConfigPath.empty()) {
 		throw std::runtime_error("Config path cannot be empty");
@@ -92,6 +92,7 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 		throw std::runtime_error("Failed to add server socket to event poller");
 	}
 	_serverSockets[sockfd] = std::make_pair(atoi(param.second.c_str()), param.first);
+	std::cout << "Server listening on " << param.first << ":" << param.second << std::endl;
 }
 
 bool Server::isServerSocket(int fd) {
@@ -322,6 +323,20 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		}
 		
 		ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
+		Location location = findLocation(config, request.requestLine.uri);
+		
+		// Log client connection details
+		std::cout << "Client connected - Method: " << request.requestLine.method 
+				  << " URI: " << request.requestLine.uri << std::endl;
+		std::cout << "Server block: listen " << _serverSockets[conn.serverFd].second 
+				  << ":" << _serverSockets[conn.serverFd].first;
+		if (!config.serverNames.empty()) {
+			std::cout << " server_name " << *config.serverNames.begin();
+		}
+		std::cout << std::endl;
+		std::cout << "Location block: path=" << location.path 
+				  << " root=" << location.root << std::endl;
+		
 		std::map<std::string, std::string>::iterator connHeader = 
 			request.headers.find("Connection");
 		if (connHeader != request.headers.end()) {
@@ -687,120 +702,13 @@ void Server::init() {
 
 
 
-void Server::spawnWorkers() {
-	pid_t pid;
-		
-	for (int i = 0; i < numWorkers; i++) {
-		pid = fork();
-		
-		if (pid == -1) {
-			throw std::runtime_error("fork failed");
-		}
-		else if (pid == 0) {
-			// Child process
-			
-			isMaster = false;
-			workerPids.clear();
-			
-			// Reinitialize event poller for child
-			try {
-				_eventPoller.reinit();
-			} catch (const std::exception &e) {
-				exit(EXIT_FAILURE);
-			}
-			
-			// Re-add server sockets to event poller
-			for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
-				 it != _serverSockets.end(); ++it) {
-				if (!_eventPoller.addFd(it->first, true, false)) {
-					exit(EXIT_FAILURE);
-				}
-			}
-			
-			// Run the worker event loop
-			runWorker();
-			exit(EXIT_SUCCESS);
-		}
-		
-		// Parent process
-		workerPids.push_back(pid);
-	}
-		
-
-}
-
-void Server::monitorWorkers() {
-	int status;
-	pid_t result;
-	pid_t newPid;
-		
-	while (!g_shutdown) {
-		sleep(1);
-		
-		for (size_t i = 0; i < workerPids.size(); i++) {
-			result = waitpid(workerPids[i], &status, WNOHANG);
-			
-			if (result > 0) {
-				// Worker died
-				
-				if (g_shutdown) {
-					continue;
-				}
-				
-				// Respawn worker
-				
-				newPid = fork();
-				if (newPid == -1) {
-					continue;
-				}
-				else if (newPid == 0) {
-					// New worker child
-					isMaster = false;
-					workerPids.clear();
-					
-					try {
-						_eventPoller.reinit();
-					} catch (const std::exception& e) {
-						exit(EXIT_FAILURE);
-					}
-					
-					for (std::map<int, std::pair<int, std::string> >::iterator it = _serverSockets.begin();
-						 it != _serverSockets.end(); ++it) {
-						if (!_eventPoller.addFd(it->first, true, false)) {
-							exit(EXIT_FAILURE);
-						}
-					}
-					
-					runWorker();
-					exit(EXIT_SUCCESS);
-				}
-				
-				workerPids[i] = newPid;
-			}
-		}
-	}
-}
-
-void Server::runMaster() {
-		
-	spawnWorkers();
-	monitorWorkers();
-		
-	// Graceful shutdown
-		
-	for (size_t i = 0; i < workerPids.size(); i++) {
-		kill(workerPids[i], SIGTERM);
-	}
-		
-	// Wait for all workers to exit
-	for (size_t i = 0; i < workerPids.size(); i++) {
-		waitpid(workerPids[i], NULL, 0);
-	}
 
 
-}
 
-void Server::runWorker() {
+
+
+
+void Server::run() {
 	std::vector<Event> events;
 	time_t lastCleanup = time(NULL);
 	const int CLEANUP_INTERVAL = 10;
@@ -841,14 +749,6 @@ void Server::runWorker() {
 	while (it != _connections.end()) {
 		closeConnection(it->first);
 		it = _connections.begin();
-	}
-}
-
-void Server::run() {
-	if (isMaster) {
-		runMaster();
-	} else {
-		runWorker();
 	}
 }
 
