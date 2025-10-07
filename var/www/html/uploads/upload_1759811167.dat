@@ -1,0 +1,354 @@
+------geckoformboundary5eb3206f8710362cba6ccd939be6151
+Content-Disposition: form-data; name="file"; filename="webserver_implementation_guide.txt"
+Content-Type: text/plain
+
+# WebServer Implementation Guide: Complete HTTP Request Processing Flow
+
+## Overview
+This document explains the complete implementation of HTTP request processing in our webserver, including chunked transfer encoding support, event polling, and connection management.
+
+## 1. Connection Lifecycle & Event Polling
+
+### Initial Setup
+```
+Master Process
+├── Spawns 4 Worker Processes
+├── Each Worker has its own EventPoller (epoll/kqueue)
+└── SO_REUSEPORT enables load balancing across workers
+```
+
+### Connection Flow Diagram
+```
+[Client] ──TCP Connect──> [Server Socket] ──accept()──> [Client Socket]
+                                │
+                                ▼
+                         [EventPoller.addFd()]
+                                │
+                                ▼
+                         [ClientConnection Object]
+                         state = READING_HEADERS
+```
+
+### Event Loop
+```
+while (!shutdown) {
+    events = eventPoller.waitEvent(100ms)
+    for each event:
+        if (isServerSocket(fd))
+            acceptNewConnections(fd)
+        else
+            if (readable) handleConnectionRead(fd)
+            if (writable) handleConnectionWrite(fd)
+}
+```
+
+## 2. Connection States & State Machine
+
+### Connection States
+```
+READING_HEADERS  ──> READING_BODY ──> PROCESSING ──> WRITING_RESPONSE
+       │                   │              │              │
+       │                   │              │              ▼
+       │                   │              │         [Keep-Alive?]
+       │                   │              │              │
+       │                   │              │         Yes──┘──No
+       │                   │              │              │  │
+       │                   │              │              │  ▼
+       │                   │              │              │ CLOSE
+       │                   │              │              │
+       └───[No Body]───────┴──────────────┘              │
+                                                         │
+       ┌─────────────────────────────────────────────────┘
+       │
+       ▼
+READING_HEADERS (next request)
+```
+
+### ClientConnection Structure
+```cpp
+struct ClientConnection {
+    // Basic connection info
+    int fd, serverFd;
+    ConnectionState state;
+    
+    // Buffers
+    std::string readBuffer;   // Incoming data
+    std::string writeBuffer;  // Outgoing response
+    
+    // Body handling
+    long long contentLength;  // Expected body size
+    bool isChunked;          // Chunked encoding flag
+    
+    // Chunked transfer state
+    enum ChunkState { READING_CHUNK_SIZE, READING_CHUNK_DATA };
+    ChunkState chunkState;
+    size_t currentChunkSize;
+    std::string bodyData;    // Accumulated chunks
+    
+    // Parsed request data
+    std::string headers, method, uri, httpVersion;
+    size_t headerEndPos;     // Where body starts
+};
+```
+
+## 3. Header Processing Flow
+
+### Header Reading Process
+```
+[Raw Data] ──> [readBuffer] ──> [Find "\r\n\r\n"] ──> [Parse Headers]
+                     │                  │                    │
+                     │                  │                    ▼
+                     │                  │            [Extract Request Line]
+                     │                  │                    │
+                     │                  │                    ▼
+                     │                  │            [Check Transfer-Encoding]
+                     │                  │                    │
+                     │                  │                    ▼
+                     │                  │            [Check Content-Length]
+                     │                  │                    │
+                     │                  │                    ▼
+                     │                  │              [Determine Body Type]
+                     │                  │
+                     │                  └─[Not Found]─> [Wait for more data]
+                     │
+                     └─[Size > 8KB]─> [Send 431 Error]
+```
+
+### Header Parsing Examples
+```
+Example 1 - GET Request (No Body):
+GET / HTTP/1.1\r\n
+Host: example.com\r\n
+\r\n
+Result: Immediate PROCESSING state
+
+Example 2 - POST with Content-Length:
+POST /api HTTP/1.1\r\n
+Content-Length: 13\r\n
+\r\n
+{"key":"value"}
+Result: READING_BODY state if body incomplete
+
+Example 3 - POST with Chunked Encoding:
+POST /api HTTP/1.1\r\n
+Transfer-Encoding: chunked\r\n
+\r\n
+d\r\n
+{"key":"value"}\r\n
+0\r\n
+\r\n
+Result: READING_BODY state with chunked processing
+```
+
+## 4. Body Processing
+
+### Regular Body Processing
+```
+[Content-Length Header] ──> [Calculate Expected Size] ──> [Check Current Buffer]
+                                        │                          │
+                                        │                          ▼
+                                        │                   [Complete?]
+                                        │                    │       │
+                                        │                  Yes       No
+                                        │                    │       │
+                                        │                    ▼       ▼
+                                        │             [PROCESSING] [READING_BODY]
+                                        │
+                                        └─[Size > maxBodySize]─> [Send 413 Error]
+```
+
+### Body Reading State Machine
+```
+READING_BODY State:
+├── if (isChunked)
+│   └── processChunkedData()
+└── else
+    ├── Calculate bodyReceived = readBuffer.length() - headerEndPos
+    ├── if (bodyReceived >= contentLength)
+    │   └── PROCESSING state
+    └── else
+        └── Wait for more data
+```
+
+## 5. Chunked Transfer Encoding Implementation
+
+### Chunked Format
+```
+HTTP Chunked Format:
+[hex-size]\r\n
+[data]\r\n
+[hex-size]\r\n
+[data]\r\n
+0\r\n
+\r\n
+
+Example:
+d\r\n
+Hello, World!\r\n
+5\r\n
+Test!\r\n
+0\r\n
+\r\n
+```
+
+### Chunked Processing State Machine
+```
+processChunkedData() Flow:
+
+READING_CHUNK_SIZE:
+├── Find "\r\n" in buffer
+├── Extract hex size string
+├── Convert hex to integer: strtol(hexStr, NULL, 16)
+├── if (size == 0)
+│   └── End of chunks → PROCESSING state
+└── else
+    └── Switch to READING_CHUNK_DATA state
+
+READING_CHUNK_DATA:
+├── Calculate needed = currentChunkSize + 2 (for trailing \r\n)
+├── Check if enough data available
+├── if (available >= needed)
+│   ├── Extract chunk data
+│   ├── Append to bodyData
+│   └── Switch to READING_CHUNK_SIZE state
+└── else
+    └── Wait for more data
+```
+
+### Chunked Processing Example
+```
+Input Buffer: "d\r\nHello, World!\r\n5\r\nTest!\r\n0\r\n\r\n"
+
+Step 1: READING_CHUNK_SIZE
+- Find "\r\n" at position 1
+- Extract "d" → convert to 13 bytes
+- Switch to READING_CHUNK_DATA
+
+Step 2: READING_CHUNK_DATA  
+- Need 13 + 2 = 15 bytes
+- Extract "Hello, World!" → append to bodyData
+- Switch to READING_CHUNK_SIZE
+
+Step 3: READING_CHUNK_SIZE
+- Find "\r\n", extract "5" → convert to 5 bytes
+- Switch to READING_CHUNK_DATA
+
+Step 4: READING_CHUNK_DATA
+- Need 5 + 2 = 7 bytes  
+- Extract "Test!" → append to bodyData
+- Switch to READING_CHUNK_SIZE
+
+Step 5: READING_CHUNK_SIZE
+- Find "\r\n", extract "0" → size = 0
+- End of chunks → bodyData = "Hello, World!Test!"
+- State = PROCESSING
+```
+
+## 6. Debug Output Examples
+
+### Header Debug Output
+```
+=== HEADERS RECEIVED (fd=10) ===
+  POST /api/data HTTP/1.1
+  Host: localhost:8080
+  Content-Type: application/json
+  Transfer-Encoding: chunked
+=== END HEADERS ===
+```
+
+### Regular Body Debug Output
+```
+=== BODY RECEIVED (fd=10) ===
+Body Length: 13 bytes
+Body Content: [{"key":"value"}]
+=== END BODY ===
+```
+
+### Chunked Body Debug Output
+```
+=== PROCESSING CHUNKS (fd=10) ===
+Chunk Size: 0xd (13 bytes)
+Chunk Data: [{"key":"value"}]
+Chunk Size: 0x0 (0 bytes)
+=== CHUNKED BODY COMPLETE ===
+Total Body Length: 13 bytes
+Body Content: [{"key":"value"}]
+=== END CHUNKED BODY ===
+```
+
+## 7. Key Implementation Changes Made
+
+### 1. ClientConnection Structure Updates
+- Added chunked transfer state tracking fields
+- Added ChunkState enum for state machine
+- Added bodyData field for accumulating chunks
+- Fixed constructor initialization order
+
+### 2. Header Processing Enhancements
+- Added comprehensive header parsing with debug output
+- Implemented proper state transitions based on headers
+- Added immediate processing for requests without bodies
+
+### 3. Chunked Transfer Implementation
+- Created processChunkedData() function with full state machine
+- Added hex size parsing with strtol()
+- Implemented proper chunk boundary detection
+- Added body data accumulation across chunks
+
+### 4. Debug System
+- Added human-readable header output
+- Added body content visualization for both regular and chunked
+- Added chunk-by-chunk processing visualization
+- All debug statements wrapped in /* Debug Statement */ comments
+
+### 5. Error Handling
+- Added proper size validation for chunks
+- Added malformed chunk detection
+- Added buffer overflow protection
+- Added proper cleanup on connection errors
+
+## 8. Performance Considerations
+
+### Non-blocking I/O
+- All socket operations are non-blocking
+- Event-driven architecture prevents blocking on slow clients
+- Proper handling of EAGAIN/EWOULDBLOCK errors
+
+### Memory Management
+- Efficient buffer management with substr operations
+- Removal of processed data to prevent memory growth
+- Proper cleanup on connection close
+
+### Scalability
+- Multi-worker architecture with SO_REUSEPORT
+- Event polling scales to thousands of connections
+- Minimal memory footprint per connection
+
+## 9. Testing Scenarios
+
+### Test Case 1: Simple GET Request
+```bash
+curl -v http://localhost:8080/
+# Expected: Immediate processing, no body handling
+```
+
+### Test Case 2: POST with Content-Length
+```bash
+curl -X POST -d '{"test":"data"}' -H "Content-Type: application/json" http://localhost:8080/api
+# Expected: Body reading with content-length validation
+```
+
+### Test Case 3: Chunked POST
+```bash
+curl -X POST -H "Transfer-Encoding: chunked" -d '{"chunked":"data"}' http://localhost:8080/api
+# Expected: Chunked processing with state machine
+```
+
+### Test Case 4: Large Body
+```bash
+curl -X POST -d @large_file.json http://localhost:8080/upload
+# Expected: Incremental body reading, size validation
+```
+
+This implementation provides a robust, scalable HTTP server capable of handling various request types with proper chunked transfer encoding support and comprehensive debugging capabilities.
+------geckoformboundary5eb3206f8710362cba6ccd939be6151--
