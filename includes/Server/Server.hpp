@@ -25,6 +25,7 @@
 #include "WebServeUtils.hpp"
 #include "EventPoller.hpp"
 #include "HttpRequest.hpp"
+#include "RequestParser.hpp"
 #include "ServerConfig.hpp"
 #include "ConfigParse.hpp"
 
@@ -56,6 +57,12 @@ struct ClientConnection {
 	size_t			chunkSize;
     long long       maxBodySize;
     
+    // Chunked transfer state
+    enum ChunkState { READING_CHUNK_SIZE, READING_CHUNK_DATA } chunkState;
+    size_t          currentChunkSize;
+    size_t          chunkBytesRead;
+    std::string     bodyData;       // Accumulated body content for chunked
+    
     std::string     headers;        // Parsed headers (separated from body)
     size_t          headerEndPos;   // Position where headers end
     std::string     method;         // GET, POST, DELETE
@@ -65,7 +72,9 @@ struct ClientConnection {
     ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
                         writeOffset(0), lastActivity(0), keepAlive(false),
                         contentLength(-1), bodyBytesRead(0), isChunked(false),
-                        maxBodySize(1048576), headerEndPos(0) {}
+                        chunkSize(0), maxBodySize(1048576),
+                        chunkState(READING_CHUNK_SIZE), currentChunkSize(0), chunkBytesRead(0),
+                        headerEndPos(0) {}
 };
 
 class Server {
@@ -89,7 +98,7 @@ class Server {
 
 		// Request processing
 		std::string							generateResponse(const HttpRequest &request, const ServerConfig &config);
-		std::string							handleGetRequest(const std::string &path, const ServerConfig &config);
+		std::string							handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location);
 		std::string							handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config);
 
 		// Request routing
@@ -135,6 +144,7 @@ class Server {
 		bool		parseContentLength(const std::string &value, long long &result);
 		std::string	getHeaderValue(const std::string &headers, const std::string &headerName);
 		void		sendErrorAndClose(int clientFd, int errorCode);
+		void		processChunkedData(ClientConnection &conn);
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();

@@ -1,5 +1,7 @@
 #include "Server.hpp"
 #include "Location.hpp"
+#include "RequestParser.hpp"
+#include "ResponseBuilder.hpp"
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -63,8 +65,6 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 		freeaddrinfo(servinfo);
 		throw std::runtime_error("socket failed");
 	}
-		
-	// CRITICAL: Use SO_REUSEPORT for better load distribution among workers
 	if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1) {
 		close(sockfd);
 		freeaddrinfo(servinfo);
@@ -72,12 +72,12 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 	}
 		
 	#ifdef SO_REUSEPORT
-	// This is the key for proper load balancing among workers
-	if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes)) == -1) {
-		std::cerr << "Warning: SO_REUSEPORT not supported, using accept mutex instead" << std::endl;
-	} else {
-		std::cout << "SO_REUSEPORT enabled for better worker load distribution" << std::endl;
-	}
+		// This is the key for proper load balancing among workers
+		if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes)) == -1) {
+			std::cerr << "Warning: SO_REUSEPORT not supported, using accept mutex instead" << std::endl;
+		} else {
+			std::cout << "SO_REUSEPORT enabled for better worker load distribution" << std::endl;
+		}
 	#endif
 		
 	if (bind(sockfd, servinfo->ai_addr, servinfo->ai_addrlen) == -1) {
@@ -85,24 +85,19 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 		freeaddrinfo(servinfo);
 		throw std::runtime_error("bind failed");
 	}
-		
 	freeaddrinfo(servinfo);
-		
 	if (listen(sockfd, BACKLOG) == -1) {
 		close(sockfd);
 		throw std::runtime_error("listen failed");
 	}
-		
 	if (fcntl(sockfd, F_SETFL, O_NONBLOCK) == -1) {
 		close(sockfd);
 		throw std::runtime_error("fcntl failed");
 	}
-		
 	if (!_eventPoller.addFd(sockfd, true, false)) {
 		close(sockfd);
 		throw std::runtime_error("Failed to add server socket to event poller");
 	}
-		
 	_serverSockets[sockfd] = std::make_pair(atoi(param.second.c_str()), param.first);
 	std::cout << "Server listening on " << param.first << ":" << param.second 
 			  << " (fd=" << sockfd << ")" << std::endl;
@@ -122,19 +117,16 @@ void Server::acceptNewConnections(int serverFd) {
 	while (acceptCount < MAX_ACCEPT_PER_ITERATION) {
 		clientFd = accept(serverFd, reinterpret_cast<sockaddr *>(&clientAddr), &clientLen);
 		if (clientFd < 0) {
-			if (errno != EAGAIN && errno != EWOULDBLOCK) {
-				std::cerr << "Worker " << getpid() << " - Accept error: " << strerror(errno) << std::endl;
-			}
-			break;
+			break ;
 		}
 		acceptCount++;
 		if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1) {
 			close(clientFd);
-			continue;
+			continue ;
 		}
 		if (!_eventPoller.addFd(clientFd, true, false)) {
 			close(clientFd);
-			continue;
+			continue ;
 		}
 		ClientConnection conn;
 		conn.fd = clientFd;
@@ -150,28 +142,24 @@ void Server::acceptNewConnections(int serverFd) {
 }
 
 void Server::handleConnectionRead(int clientFd) {
-	std::map<int, ClientConnection>::iterator it = _connections.find(clientFd);
+	std::map<int, ClientConnection>::iterator	it = _connections.find(clientFd);
+
 	if (it == _connections.end()) {
 		return ;
 	}
-	ClientConnection &conn = it->second;
-	char buffer[BUFFER_SIZE];
-	ssize_t bytes = recv(clientFd, buffer, BUFFER_SIZE - 1, 0);
-	if (bytes < 0) {
-		closeConnection(clientFd);
-		return ;
-	}
-	if (bytes == 0) {
+	ClientConnection	&conn = it->second;
+	char				buffer[BUFFER_SIZE];
+	ssize_t				bytes = recv(clientFd, buffer, BUFFER_SIZE - 1, 0);
+	if (bytes <= 0) {
 		closeConnection(clientFd);
 		return ;
 	}
 	conn.lastActivity = time(NULL);
-	// Check if buffer is getting too large (prevent memory exhaustion)
-	const size_t MAX_HEADER_SIZE = 8192; // 8KB for headers
+	const size_t	MAX_HEADER_SIZE = 8192; // 8KB for headers
 	if (conn.state == READING_HEADERS && 
 		conn.readBuffer.length() + bytes > MAX_HEADER_SIZE) {
 		sendErrorAndClose(clientFd, 431); // Request Header Fields Too Large
-		return;
+		return ;
 	}
 	conn.readBuffer.append(buffer, bytes);
 	if (conn.state == READING_HEADERS) {
@@ -194,7 +182,13 @@ void Server::handleConnectionRead(int clientFd) {
 				conn.isChunked = true;
 				conn.contentLength = -1;
 				conn.state = READING_BODY;
-				// TODO: Implement chunked reading later
+				conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
+				conn.currentChunkSize = 0;
+				conn.chunkBytesRead = 0;
+				processChunkedData(conn);
+				if (conn.state == PROCESSING) {
+					ProcessRequest(conn);
+				}
 				return ;
 			}
 			// Parse Content-Length
@@ -204,18 +198,14 @@ void Server::handleConnectionRead(int clientFd) {
 					sendErrorAndClose(clientFd, 400); // Bad Request
 					return ;
 				}
-				// Check against max body size IMMEDIATELY
 				if (conn.contentLength > conn.maxBodySize) {
 					sendErrorAndClose(clientFd, 413); // Payload Too Large
 					return ;
 				}
-				// Check if we already have the full body
 				size_t bodyStart = conn.headerEndPos;
 				size_t bodyReceived = conn.readBuffer.length() - bodyStart;
 				conn.bodyBytesRead = bodyReceived;
-				
 				if (bodyReceived >= static_cast<size_t>(conn.contentLength)) {
-					// Complete request received
 					conn.state = PROCESSING;
 					ProcessRequest(conn);
 				}
@@ -225,8 +215,6 @@ void Server::handleConnectionRead(int clientFd) {
 				}
 			}
 			else {
-				// No Content-Length and no chunked encoding
-				// Request is complete (GET, DELETE, etc.)
 				conn.contentLength = 0;
 				conn.state = PROCESSING;
 				ProcessRequest(conn);
@@ -235,7 +223,10 @@ void Server::handleConnectionRead(int clientFd) {
 	}
 	else if (conn.state == READING_BODY) {
 		if (conn.isChunked) {
-			// TODO: Handle chunked transfer encoding
+			processChunkedData(conn);
+			if (conn.state == PROCESSING) {
+				ProcessRequest(conn);
+			}
 			return ;
 		}
 		size_t bodyStart = conn.headerEndPos;
@@ -252,8 +243,8 @@ void Server::handleConnectionRead(int clientFd) {
 	}
 }
 
-void Server::handleConnectionWrite(int clientFd) {
-	std::map<int, ClientConnection>::iterator it = _connections.find(clientFd);
+void	Server::handleConnectionWrite(int clientFd) {
+	std::map<int, ClientConnection>::iterator	it = _connections.find(clientFd);
 	if (it == _connections.end()) {
 		return ;
 	}
@@ -261,13 +252,11 @@ void Server::handleConnectionWrite(int clientFd) {
 	if (conn.writeBuffer.empty() || conn.state != WRITING_RESPONSE) {
 		return ;
 	}
-	const char *data = conn.writeBuffer.c_str() + conn.writeOffset;
-	size_t remaining = conn.writeBuffer.length() - conn.writeOffset;
-	ssize_t sent = send(clientFd, data, remaining, 0);
+	const char	*data = conn.writeBuffer.c_str() + conn.writeOffset;
+	size_t		remaining = conn.writeBuffer.length() - conn.writeOffset;
+	ssize_t		sent = send(clientFd, data, remaining, 0);
 	if (sent < 0) {
-		if (errno != EAGAIN && errno != EWOULDBLOCK) {
-			closeConnection(clientFd);
-		}
+		closeConnection(clientFd);
 		return ;
 	}
 	conn.writeOffset += sent;
@@ -278,12 +267,54 @@ void Server::handleConnectionWrite(int clientFd) {
 			conn.writeBuffer.clear();
 			conn.writeOffset = 0;
 			conn.state = READING_HEADERS;
+			conn.isChunked = false;
+			conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
+			conn.currentChunkSize = 0;
+			conn.chunkBytesRead = 0;
+			conn.bodyData.clear();
+			conn.contentLength = -1;
+			conn.bodyBytesRead = 0;
 			_eventPoller.modifyFd(clientFd, true, false);
 		}
 		else {
 			closeConnection(clientFd);
 		}
 	}
+}
+
+void	Server::processChunkedData(ClientConnection &conn) {
+	std::string	data = conn.readBuffer.substr(conn.headerEndPos);
+	size_t		pos = 0;
+	
+	while (pos < data.length()) {
+		if (conn.chunkState == ClientConnection::READING_CHUNK_SIZE) {
+			size_t crlfPos = data.find("\r\n", pos);
+			if (crlfPos == std::string::npos) {
+				break ;
+			}
+			std::string sizeStr = data.substr(pos, crlfPos - pos);
+			conn.currentChunkSize = strtol(sizeStr.c_str(), NULL, 16);
+			pos = crlfPos + 2;
+			if (conn.currentChunkSize == 0) {
+				conn.state = PROCESSING;
+				return ;
+			}
+			conn.chunkState = ClientConnection::READING_CHUNK_DATA;
+			conn.chunkBytesRead = 0;
+		}
+		else {
+			size_t needed = conn.currentChunkSize - conn.chunkBytesRead + 2;
+			size_t available = data.length() - pos;
+			if (available < needed) {
+				break ;
+			}
+			std::string chunkData = data.substr(pos, conn.currentChunkSize - conn.chunkBytesRead);
+			conn.bodyData.append(chunkData);
+			pos += needed;
+			conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
+		}
+	}
+	conn.readBuffer = conn.readBuffer.substr(0, conn.headerEndPos) + data.substr(pos);
 }
 
 void Server::closeConnection(int clientFd) {
@@ -294,39 +325,40 @@ void Server::closeConnection(int clientFd) {
 			  << " (remaining: " << _connections.size() << ")" << std::endl;
 }
 
-void Server::ProcessRequest(ClientConnection &conn) {
+void	Server::ProcessRequest(ClientConnection &conn) {
 	try {
 		HttpRequest request(conn.readBuffer);
+		
+		// Use chunked body data if available
+		if (conn.isChunked && !conn.bodyData.empty()) {
+			request.body = conn.bodyData;
+		}
+		
 		ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
 		std::cout << "Worker " << getpid() << " processing " 
-				  << request.requestLine.method << " " << request.requestLine.uri << std::endl;
-		std::map<std::string, std::string>::iterator connHeader = request.headers.find("Connection");
-
-		/* debugging */
-		std::cout << "+++" << std::endl;
-		for (;connHeader != request.headers.end(); connHeader++) {
-			std::cout << "[ " << connHeader->first << " ]" << " [ " << connHeader->second << " ]" << std::endl;
-		}
-		std::cout << "+++" << std::endl;
-		/* debugging */
-
+				  << request.requestLine.method << " " 
+				  << request.requestLine.uri << std::endl;
+		std::map<std::string, std::string>::iterator connHeader = 
+			request.headers.find("Connection");
 		if (connHeader != request.headers.end()) {
 			conn.keepAlive = (connHeader->second == "keep-alive");
 		}
 		else {
-			conn.keepAlive = (request.requestLine.version == "HTTP/1.1");
+			conn.keepAlive = true;
 		}
 		std::string response = generateResponse(request, config);
 		conn.writeBuffer = response;
 		conn.writeOffset = 0;
 		conn.state = WRITING_RESPONSE;
 		_eventPoller.modifyFd(conn.fd, false, true);
-		
 	}
 	catch (const std::exception &e) {
-		std::cerr << "Worker " << getpid() << " - Error processing request: " << e.what() << std::endl;
-		std::string errorResponse = buildHttpResponse(500, "text/html", 
-			"<html><body><h1>500 Internal Server Error</h1></body></html>");
+		std::cerr << "Worker " << getpid() << " - Error: " << e.what() << std::endl;
+		ResponseBuilder builder;
+		std::string errorResponse = builder.setStatusCode(500)
+			.setContentType("text/html")
+			.setBody("<html><body><h1>500 Internal Server Error</h1></body></html>")
+			.build();
 		conn.writeBuffer = errorResponse;
 		conn.writeOffset = 0;
 		conn.state = WRITING_RESPONSE;
@@ -341,11 +373,14 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 	location.printLocationConfig();
 	if (!location.allowedMethods.empty() && 
 		location.allowedMethods.find(request.requestLine.method) == location.allowedMethods.end()) {
-		return (buildHttpResponse(405, "text/html", 
-			"<html><body><h1>405 Method Not Allowed</h1></body></html>"));
+		ResponseBuilder builder;
+		return builder.setStatusCode(405)
+			.setContentType("text/html")
+			.setBody("<html><body><h1>405 Method Not Allowed</h1></body></html>")
+			.build();
 	}
 	if (request.requestLine.method == "GET") {
-		return (handleGetRequest(request.requestLine.uri, config));
+		return (handleGetRequest(request.requestLine.uri, config, location));
 	}
 	else if (request.requestLine.method == "POST") {
 		return (handlePostRequest(request.requestLine.uri, request.body, config));
@@ -353,27 +388,11 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 	/* 
 		Should add handleDeleteRequest 
 	*/
-	return (buildHttpResponse(501, "text/html", 
-		"<html><body><h1>501 Not Implemented</h1></body></html>"));
-}
-
-static std::string	percentDecode(const std::string &s) {
-	std::string	out;
-
-	for (size_t i = 0; i < s.size(); i++) {
-		if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(s[i + 1]) && std::isxdigit(s[i + 2])) {
-			int hi = std::toupper(s[i + 1]);
-			int lo = std::toupper(s[i + 2]);
-			hi = (hi >= 'A') ? (hi - 'A' + 10) : (hi - '0');
-			lo = (lo >= 'A') ? (lo - 'A' + 10) : (lo - '0');
-			out += static_cast<char>((hi << 4) | lo);
-			i += 2;
-		}
-		else {
-			out += s[i];
-		}
-	}
-	return (out);
+	ResponseBuilder builder;
+	return builder.setStatusCode(501)
+		.setContentType("text/html")
+		.setBody("<html><body><h1>501 Not Implemented</h1></body></html>")
+		.build();
 }
 
 std::string	Server::normalize(const std::string &path) {
@@ -391,7 +410,7 @@ std::string	Server::normalize(const std::string &path) {
 			}
 			continue ;
 		}
-		parts.push_back(percentDecode(segment));
+		parts.push_back(RequestParser::urlDecode(segment));
 	}
 	std::string	result;
 	for (size_t i = 0; i < parts.size(); i++) {
@@ -403,48 +422,130 @@ std::string	Server::normalize(const std::string &path) {
 	return (result);
 }
 
-std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config) {
-	std::string	root = config.root;
+std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location) {
+	(void)config;
+	std::string root = location.root;
+	std::cout << "DEBUG: location.root='" << location.root << "'" << std::endl;
+	if (root.empty() || root == "/") {
+		root = "var/www/html";
+		std::cout << "DEBUG: using default root='" << root << "'" << std::endl;
+	}
 	if (!root.empty() && root[root.size() - 1] == '/') {
 		root.erase(root.size() - 1);
 	}
-	if (root.empty()) {
-		root = "var/www/html";
+	std::string normalizedPath = normalize(path);
+	std::string fullPath = root + normalizedPath;
+	std::cout << "DEBUG: root=" << root << ", path=" << path << ", fullPath=" << fullPath << std::endl;
+	
+	struct stat info;
+	if (stat(fullPath.c_str(), &info) != 0) {
+		std::cout << "DEBUG: stat failed for " << fullPath << std::endl;
+		ResponseBuilder builder;
+		return builder.setStatusCode(404)
+			.setContentType("text/html")
+			.setBody("<html><body><h1>404 Not Found</h1></body></html>")
+			.build();
 	}
-	std::string	normalizedPath = normalize(path);
-	if (normalizedPath.empty() || normalizedPath[0] != '/') {
-		normalizedPath = std::string("/") + normalizedPath;
+	if (S_ISDIR(info.st_mode)) {
+		std::cout << "DEBUG: " << fullPath << " is a directory" << std::endl;
+		if (!location.index.empty()) {
+			std::string indexName = *location.index.begin();
+			std::string indexFile = fullPath + "/" + indexName;
+			std::cout << "DEBUG: trying index file " << indexFile << std::endl;
+			if (stat(indexFile.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
+				fullPath = indexFile;
+				std::cout << "DEBUG: using index file " << fullPath << std::endl;
+			} else {
+				std::cout << "DEBUG: index file not found or not regular file" << std::endl;
+				ResponseBuilder builder;
+				return builder.setStatusCode(403)
+					.setContentType("text/html")
+					.setBody("<html><body><h1>403 Forbidden</h1></body></html>")
+					.build();
+			}
+		} else {
+			std::cout << "DEBUG: no index files configured" << std::endl;
+			std::string indexFile = fullPath + "/index.html";
+			if (stat(indexFile.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
+				fullPath = indexFile;
+				std::cout << "DEBUG: using default index.html" << std::endl;
+			} else {
+				ResponseBuilder builder;
+				return builder.setStatusCode(403)
+					.setContentType("text/html")
+					.setBody("<html><body><h1>403 Forbidden</h1></body></html>")
+					.build();
+			}
+		}
 	}
-	std::string	fullPath = root + normalizedPath;
-	struct stat	info;
-	if (stat(fullPath.c_str(), &info)) {
-		
+	std::ifstream file(fullPath.c_str(), std::ios::binary);
+	if (!file.is_open()) {
+		std::cout << "DEBUG: failed to open file " << fullPath << std::endl;
+		ResponseBuilder builder;
+		return builder.setStatusCode(403)
+			.setContentType("text/html")
+			.setBody("<html><body><h1>403 Forbidden</h1></body></html>")
+			.build();
 	}
-	return ("/");
+	std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	file.close();
+	std::cout << "DEBUG: successfully served file " << fullPath << std::endl;
+	ResponseBuilder builder;
+	return builder.setStatusCode(200)
+		.setContentType(getContentType(fullPath))
+		.setBody(content)
+		.build();
 }
 
 std::string Server::handlePostRequest(const std::string &path, const std::string &body, const ServerConfig &config) {
-	// Simple echo response for testing
 	(void) config;
-	std::ostringstream response;
-	std::ostringstream  responseBody;
-	responseBody << "<html><body><h1>POST recieved by worker " << getpid() << "</h1>" << "<p>Path: " << path
-	<< "</p>" << "<p>Body length: " << body.length() << "</p>" << "</body></html>";
-	std::string length = responseBody.str();
-	response << getStatusLine(200);
-	response << "Content-Type: text/html\r\n";
-	response << "Content-Length: " << length.length() << "\r\n";
-	response << "X-Worker-PID: " << getpid() << "\r\n";
-	response << "\r\n";
-	response << length;
+
+	
+	if (path == "/") {
+		// Redirect back to home page after POST
+		ResponseBuilder builder;
+		return builder.setStatusCode(302)
+			.setHeader("Location", "/")
+			.setContentType("text/html")
+			.setBody("<html><body><h1>302 Found</h1><p>Redirecting...</p></body></html>")
+			.build();
+	}
+	else if (path == "/upload" || path.find("/upload/") == 0) {
+		// Save uploaded file
+		std::string uploadDir = "var/www/html/uploads";
+		system(("mkdir -p " + uploadDir).c_str());
 		
-	return (response.str());
+		time_t now = time(NULL);
+		std::ostringstream filename;
+		filename << uploadDir << "/upload_" << now << ".dat";
+		
+		std::ofstream file(filename.str().c_str(), std::ios::binary);
+		if (file.is_open()) {
+			file.write(body.c_str(), body.length());
+			file.close();
+		}
+		
+		// Redirect back like nginx
+		ResponseBuilder builder;
+		return builder.setStatusCode(302)
+			.setHeader("Location", "/")
+			.setContentType("text/html")
+			.setBody("<html><body><h1>302 Found</h1><p>Redirecting...</p></body></html>")
+			.build();
+	}
+	
+	// For other paths, return 405 Method Not Allowed
+	ResponseBuilder builder;
+	return builder.setStatusCode(405)
+		.setContentType("text/html")
+		.setBody("<html><body><h1>405 Method Not Allowed</h1></body></html>")
+		.build();
 }
 
-// Keep existing utility methods unchanged...
 Location Server::findLocation(const ServerConfig &config, const std::string &path) {
 	Location loc;
 	size_t bestMatchLength = 0;
+	std::cout << "DEBUG findLocation: config.root='" << config.root << "', path='" << path << "'" << std::endl;
 		
 	for (size_t i = 0; i < config.locations.size(); i++) {
 		const Location &current = config.locations[i];
@@ -455,13 +556,13 @@ Location Server::findLocation(const ServerConfig &config, const std::string &pat
 			}
 		}
 	}
-		
-	// If no location matched, use server defaults
 	if (bestMatchLength == 0) {
-		loc.root = config.root;
+		// Use var/www/html as default instead of config.root which might be /
+		loc.root = "var/www/html";
 		loc.index = config.index;
 		loc.ClientMaxBodySize = config.ClientMaxBodySize;
 		loc.allowedMethods.insert("GET");
+		std::cout << "DEBUG findLocation: setting default loc.root='" << loc.root << "'" << std::endl;
 	}
 		
 	return loc;
