@@ -31,8 +31,7 @@
 
 #define BACKLOG 128
 #define	BUFFER_SIZE 4096
-#define	SERVER_LOG "server.log"
-#define SERVER_ERR_LOG "server_error.log"
+
 
 enum ConnectionState {
 	READING_HEADERS,
@@ -103,12 +102,12 @@ class Server {
 
 		// Request routing
 		Location							findLocation(const ServerConfig &config, const std::string &path);
-		std::string							serverRequest(const ServerConfig &config, const Location *loc, const HttpRequest& req);
+
 
 		// HTTP utilities
 		std::string							getErrorPage(int statusCode, ServerConfig& config);
 		std::string							getStatusLine(int statusCode);
-		std::string							buildHttpResponse(int statusCode, const std::string &contentType, const std::string &body);
+
 		std::string							getContentType(const std::string &fileName);
 
 		// worker and master methods
@@ -131,9 +130,7 @@ class Server {
 		std::vector<pid_t>					workerPids;
 		bool								isMaster;
 
-		// log file
-		std::ofstream						file;
-		void								logMessage(std::ostringstream &oss);
+
 
 		// new
 
