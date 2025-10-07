@@ -369,8 +369,6 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 
 std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config) {
 	Location location = findLocation(config, request.requestLine.uri);
-	std::cout << "=== Location ===" << std::endl;
-	location.printLocationConfig();
 	if (!location.allowedMethods.empty() && 
 		location.allowedMethods.find(request.requestLine.method) == location.allowedMethods.end()) {
 		ResponseBuilder builder;
@@ -385,9 +383,7 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 	else if (request.requestLine.method == "POST") {
 		return (handlePostRequest(request.requestLine.uri, request.body, config));
 	}
-	/* 
-		Should add handleDeleteRequest 
-	*/
+
 	ResponseBuilder builder;
 	return builder.setStatusCode(501)
 		.setContentType("text/html")
@@ -424,22 +420,147 @@ std::string	Server::normalize(const std::string &path) {
 
 std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location) {
 	(void)config;
+	
+	// Handle /view endpoint for file viewing
+	if (path.find("/view") == 0) {
+		std::string filename = "";
+		size_t queryPos = path.find('?');
+		if (queryPos != std::string::npos) {
+			std::string query = path.substr(queryPos + 1);
+			size_t filePos = query.find("file=");
+			if (filePos != std::string::npos) {
+				filename = RequestParser::urlDecode(query.substr(filePos + 5));
+			}
+		}
+		
+		if (filename.empty()) {
+			ResponseBuilder builder;
+			return builder.setStatusCode(400)
+				.setContentType("text/html")
+				.setBody("<html><body><h1>400 Bad Request</h1><p>Missing file parameter</p></body></html>")
+				.build();
+		}
+		
+		std::string filePath = "var/www/html/" + filename;
+		std::ifstream file(filePath.c_str());
+		if (!file.is_open()) {
+			ResponseBuilder builder;
+			return builder.setStatusCode(404)
+				.setContentType("text/html")
+				.setBody("<html><body><h1>404 Not Found</h1><p>File not found</p></body></html>")
+				.build();
+		}
+		
+		file.close();
+		
+		// Check if it's a video file
+		bool isVideo = (filename.find(".mp4") != std::string::npos || 
+						filename.find(".webm") != std::string::npos || 
+						filename.find(".ogg") != std::string::npos ||
+						filename.find(".avi") != std::string::npos ||
+						filename.find(".mov") != std::string::npos);
+		
+		std::ostringstream responseBody;
+		responseBody << "<!DOCTYPE html><html><head><title>File Viewer - " << filename << "</title>"
+				 << "<style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#00bcd4 0%,#0097a7 100%);min-height:100vh;padding:20px;}"
+				 << ".container{max-width:1200px;margin:0 auto;background:#1a1a2e;border-radius:16px;box-shadow:0 24px 48px rgba(0,0,0,0.3);overflow:hidden;}"
+				 << ".header{background:linear-gradient(135deg,#00e5ff 0%,#00bcd4 100%);color:white;padding:30px;}"
+				 << ".header h1{font-size:1.8em;margin-bottom:5px;font-weight:600;}"
+				 << ".header p{font-size:1em;opacity:0.9;}"
+				 << ".content{padding:30px;}"
+				 << ".file-content{background:#16213e;padding:25px;border-radius:12px;border:1px solid #2a3f5f;margin-bottom:20px;text-align:center;}"
+				 << ".file-content pre{color:#e0e0e0;font-family:'Courier New',monospace;font-size:14px;line-height:1.6;white-space:pre-wrap;word-wrap:break-word;margin:0;text-align:left;}"
+				 << "video{max-width:100%;height:auto;border-radius:8px;}"
+				 << ".back-btn{display:inline-block;background:linear-gradient(135deg,#00bcd4 0%,#0097a7 100%);color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;transition:all 0.3s ease;}"
+				 << ".back-btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,188,212,0.5);}"
+				 << "</style></head><body>"
+				 << "<div class='container'><div class='header'><h1>File Viewer</h1><p>" << filename << "</p></div>"
+				 << "<div class='content'><div class='file-content'>";
+		
+		if (isVideo) {
+			std::string mimeType = "video/mp4";
+			if (filename.find(".webm") != std::string::npos) mimeType = "video/webm";
+			else if (filename.find(".ogg") != std::string::npos) mimeType = "video/ogg";
+			responseBody << "<video controls preload='metadata' style='width:100%;max-width:800px;'><source src='/" << filename << "' type='" << mimeType << "'>Your browser does not support the video tag.</video>";
+		} else {
+			std::ifstream textFile(filePath.c_str());
+			std::string fileContent((std::istreambuf_iterator<char>(textFile)), std::istreambuf_iterator<char>());
+			textFile.close();
+			// Escape HTML characters
+			std::string escapedContent;
+			for (size_t i = 0; i < fileContent.length(); i++) {
+				char c = fileContent[i];
+				if (c == '<') escapedContent += "&lt;";
+				else if (c == '>') escapedContent += "&gt;";
+				else if (c == '&') escapedContent += "&amp;";
+				else if (c == '"') escapedContent += "&quot;";
+				else escapedContent += c;
+			}
+			responseBody << "<pre>" << escapedContent << "</pre>";
+		}
+		
+		responseBody << "</div><a href='/' class='back-btn'>Back to Dashboard</a></div></div></body></html>";
+		
+		ResponseBuilder builder;
+		return builder.setStatusCode(200)
+			.setContentType("text/html")
+			.setBody(responseBody.str())
+			.build();
+	}
+	
+	// Handle /test endpoint with query parameters
+	if (path.find("/test") == 0) {
+		std::string queryParams = "";
+		size_t queryPos = path.find('?');
+		if (queryPos != std::string::npos) {
+			queryParams = RequestParser::urlDecode(path.substr(queryPos + 1));
+		}
+		
+		std::ostringstream responseBody;
+		responseBody << "<!DOCTYPE html><html><head><title>GET Request - WebServer</title>"
+				 << "<style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#00bcd4 0%,#0097a7 100%);min-height:100vh;padding:40px 20px;}"
+				 << ".container{max-width:800px;margin:0 auto;background:#1a1a2e;border-radius:16px;box-shadow:0 24px 48px rgba(0,0,0,0.3);overflow:hidden;}"
+				 << ".header{background:linear-gradient(135deg,#00e5ff 0%,#00bcd4 100%);color:white;padding:40px;text-align:center;}"
+				 << ".header h1{font-size:2.2em;margin-bottom:8px;font-weight:600;}"
+				 << ".header p{font-size:1.1em;opacity:0.9;}"
+				 << ".content{padding:40px;}"
+				 << ".result-card{background:#16213e;padding:30px;border-radius:12px;border:1px solid #2a3f5f;margin-bottom:20px;}"
+				 << ".result-title{color:#00e5ff;font-size:1.3em;font-weight:600;margin-bottom:15px;}"
+				 << ".result-item{margin:12px 0;padding:15px;background:#0f1b2e;border-radius:8px;border-left:4px solid #00bcd4;}"
+				 << ".result-label{color:#6a7a8f;font-size:0.9em;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:5px;}"
+				 << ".result-value{color:#e0e0e0;font-family:'Courier New',monospace;font-size:1em;word-break:break-all;}"
+				 << ".back-btn{display:inline-block;background:linear-gradient(135deg,#00bcd4 0%,#0097a7 100%);color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;transition:all 0.3s ease;}"
+				 << ".back-btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(0,188,212,0.5);}"
+				 << "</style></head><body>"
+				 << "<div class='container'><div class='header'><h1>GET Request Successful</h1><p>Request processed successfully</p></div>"
+				 << "<div class='content'><div class='result-card'><div class='result-title'>Request Details</div>"
+				 << "<div class='result-item'><div class='result-label'>Request Path</div><div class='result-value'>" << RequestParser::urlDecode(path) << "</div></div>";
+		
+		if (!queryParams.empty()) {
+			responseBody << "<div class='result-item'><div class='result-label'>Query Parameters</div><div class='result-value'>" << queryParams << "</div></div>";
+		}
+		
+		responseBody << "</div><a href='/' class='back-btn'>Back to Dashboard</a></div></div></body></html>";
+		
+		ResponseBuilder builder;
+		return builder.setStatusCode(200)
+			.setContentType("text/html")
+			.setBody(responseBody.str())
+			.build();
+	}
+	
 	std::string root = location.root;
-	std::cout << "DEBUG: location.root='" << location.root << "'" << std::endl;
 	if (root.empty() || root == "/") {
 		root = "var/www/html";
-		std::cout << "DEBUG: using default root='" << root << "'" << std::endl;
 	}
 	if (!root.empty() && root[root.size() - 1] == '/') {
 		root.erase(root.size() - 1);
 	}
 	std::string normalizedPath = normalize(path);
 	std::string fullPath = root + normalizedPath;
-	std::cout << "DEBUG: root=" << root << ", path=" << path << ", fullPath=" << fullPath << std::endl;
 	
 	struct stat info;
 	if (stat(fullPath.c_str(), &info) != 0) {
-		std::cout << "DEBUG: stat failed for " << fullPath << std::endl;
 		ResponseBuilder builder;
 		return builder.setStatusCode(404)
 			.setContentType("text/html")
@@ -447,16 +568,12 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 			.build();
 	}
 	if (S_ISDIR(info.st_mode)) {
-		std::cout << "DEBUG: " << fullPath << " is a directory" << std::endl;
 		if (!location.index.empty()) {
 			std::string indexName = *location.index.begin();
 			std::string indexFile = fullPath + "/" + indexName;
-			std::cout << "DEBUG: trying index file " << indexFile << std::endl;
 			if (stat(indexFile.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
 				fullPath = indexFile;
-				std::cout << "DEBUG: using index file " << fullPath << std::endl;
 			} else {
-				std::cout << "DEBUG: index file not found or not regular file" << std::endl;
 				ResponseBuilder builder;
 				return builder.setStatusCode(403)
 					.setContentType("text/html")
@@ -464,11 +581,9 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 					.build();
 			}
 		} else {
-			std::cout << "DEBUG: no index files configured" << std::endl;
 			std::string indexFile = fullPath + "/index.html";
 			if (stat(indexFile.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
 				fullPath = indexFile;
-				std::cout << "DEBUG: using default index.html" << std::endl;
 			} else {
 				ResponseBuilder builder;
 				return builder.setStatusCode(403)
@@ -480,7 +595,6 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 	}
 	std::ifstream file(fullPath.c_str(), std::ios::binary);
 	if (!file.is_open()) {
-		std::cout << "DEBUG: failed to open file " << fullPath << std::endl;
 		ResponseBuilder builder;
 		return builder.setStatusCode(403)
 			.setContentType("text/html")
@@ -489,7 +603,6 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 	}
 	std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 	file.close();
-	std::cout << "DEBUG: successfully served file " << fullPath << std::endl;
 	ResponseBuilder builder;
 	return builder.setStatusCode(200)
 		.setContentType(getContentType(fullPath))
@@ -545,7 +658,6 @@ std::string Server::handlePostRequest(const std::string &path, const std::string
 Location Server::findLocation(const ServerConfig &config, const std::string &path) {
 	Location loc;
 	size_t bestMatchLength = 0;
-	std::cout << "DEBUG findLocation: config.root='" << config.root << "', path='" << path << "'" << std::endl;
 		
 	for (size_t i = 0; i < config.locations.size(); i++) {
 		const Location &current = config.locations[i];
@@ -557,34 +669,31 @@ Location Server::findLocation(const ServerConfig &config, const std::string &pat
 		}
 	}
 	if (bestMatchLength == 0) {
-		// Use var/www/html as default instead of config.root which might be /
 		loc.root = "var/www/html";
 		loc.index = config.index;
 		loc.ClientMaxBodySize = config.ClientMaxBodySize;
 		loc.allowedMethods.insert("GET");
-		std::cout << "DEBUG findLocation: setting default loc.root='" << loc.root << "'" << std::endl;
 	}
 		
 	return loc;
 }
 
-// void Server::cleanupIdleConnections() {
-//	 time_t now = time(NULL);
-//	 std::vector<int> toClose;
-//	 const int IDLE_TIMEOUT = 30;  // 30 seconds
+void Server::cleanupIdleConnections() {
+	time_t now = time(NULL);
+	std::vector<int> toClose;
+	const int IDLE_TIMEOUT = 30;
 
-//	 for (std::map<int, ClientConnection>::iterator it = _connections.begin(); 
-//		  it != _connections.end(); ++it) {
-//		 if (now - it->second.lastActivity > IDLE_TIMEOUT) {
-//			 toClose.push_back(it->first);
-//		 }
-//	 }
-		
-//	 for (size_t i = 0; i < toClose.size(); i++) {
-//		 std::cout << "Worker " << getpid() << " closing idle connection: fd=" << toClose[i] << std::endl;
-//		 closeConnection(toClose[i]);
-//	 }
-// }
+	for (std::map<int, ClientConnection>::iterator it = _connections.begin(); 
+		 it != _connections.end(); ++it) {
+		if (now - it->second.lastActivity > IDLE_TIMEOUT) {
+			toClose.push_back(it->first);
+		}
+	}
+	
+	for (size_t i = 0; i < toClose.size(); i++) {
+		closeConnection(toClose[i]);
+	}
+}
 
 void Server::init() {
 	setupSockets();
@@ -756,8 +865,8 @@ void Server::runMaster() {
 void Server::runWorker() {
 	std::ostringstream oss;
 	std::vector<Event> events;
-	// time_t lastCleanup = time(NULL);
-	// const int CLEANUP_INTERVAL = 10;  // Cleanup every 10 seconds
+	time_t lastCleanup = time(NULL);
+	const int CLEANUP_INTERVAL = 10;
 		
 	oss << "Worker " << getpid() << " entering event loop...";
 	logMessage(oss);
@@ -788,12 +897,11 @@ void Server::runWorker() {
 			}
 		}
 		
-		// Periodic cleanup
-		// time_t now = time(NULL);
-		// if (now - lastCleanup > CLEANUP_INTERVAL) {
-		//	 cleanupIdleConnections();
-		//	 lastCleanup = now;
-		// }
+		time_t now = time(NULL);
+		if (now - lastCleanup > CLEANUP_INTERVAL) {
+			cleanupIdleConnections();
+			lastCleanup = now;
+		}
 	}
 	oss << "Worker " << getpid() << " cleaning up connections...";
 	logMessage(oss);
@@ -822,7 +930,7 @@ size_t Server::getActivateConnections() const {
 	return _connections.size();
 }
 
-// Keep all other utility methods unchanged...
+
 std::string Server::getErrorPage(int statusCode, ServerConfig &config) {
 	std::map<int, std::string>::iterator it = config.errorPage.find(statusCode);
 	if (it != config.errorPage.end()) {
@@ -894,23 +1002,9 @@ std::string Server::getStatusLine(int statusCode) {
 	}
 }
 
-std::string Server::serverRequest(const ServerConfig &config, const Location *loc, const HttpRequest& req) {
-	(void)config;
-	(void)loc;
-	(void)req;
-	return "Server response";
-}
 
-std::string Server::buildHttpResponse(int statusCode, const std::string &contentType, const std::string &body) {
-	std::string response = getStatusLine(statusCode);
-	response += "Content-Type: " + contentType + "\r\n";
-	std::ostringstream oss;
-	oss << body.length();
-	response += "Content-Length: " + oss.str() + "\r\n";
-	response += "\r\n";
-	response += body;
-	return response;
-}
+
+
 
 std::string Server::getContentType(const std::string &fileName) {
 	if (fileName.find(".html") != std::string::npos) return "text/html";
@@ -919,5 +1013,10 @@ std::string Server::getContentType(const std::string &fileName) {
 	if (fileName.find(".png") != std::string::npos) return "image/png";
 	if (fileName.find(".jpg") != std::string::npos) return "image/jpeg";
 	if (fileName.find(".gif") != std::string::npos) return "image/gif";
+	if (fileName.find(".mp4") != std::string::npos) return "video/mp4";
+	if (fileName.find(".webm") != std::string::npos) return "video/webm";
+	if (fileName.find(".ogg") != std::string::npos) return "video/ogg";
+	if (fileName.find(".avi") != std::string::npos) return "video/x-msvideo";
+	if (fileName.find(".mov") != std::string::npos) return "video/quicktime";
 	return "text/plain";
 }
