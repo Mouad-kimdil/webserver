@@ -25,3 +25,11 @@ webserv
 /www/
 /out/
 /test_output/
+
+# Test files
+testers/
+var/www/html/uploads/
+
+# Large files
+*.mp4
+resources/bgnet_usl_c_1.pdf
