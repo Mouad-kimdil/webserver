@@ -3,6 +3,7 @@
 #include "RequestParser.hpp"
 #include "ResponseBuilder.hpp"
 #include <sys/stat.h>
+#include <cstdio>
 
 volatile sig_atomic_t g_shutdown = 0;
 
@@ -375,6 +376,9 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 }
 
 std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config) {
+	if (request.requestLine.method == "DELETE") {
+		return (handleDeleteRequest(request.requestLine.uri, config));
+	}
 	Location location = findLocation(config, request.requestLine.uri);
 	if (!location.allowedMethods.empty() && 
 		location.allowedMethods.find(request.requestLine.method) == location.allowedMethods.end()) {
@@ -661,6 +665,26 @@ std::string Server::handlePostRequest(const std::string &path, const std::string
 		.setContentType("text/html")
 		.setBody("<html><body><h1>405 Method Not Allowed</h1></body></html>")
 		.build();
+}
+
+std::string Server::handleDeleteRequest(const std::string &uri, const ServerConfig &config) {
+	std::string	path = normalize(RequestParser::urlDecode(uri.substr(0, uri.find('?'))));
+	Location	location = findLocation(config, path);
+	struct stat	info;
+
+	if (location.allowedMethods.find("DELETE") == location.allowedMethods.end()) {
+		return (errorResponse(405, "405 Method Not Allowed"));
+	}
+	std::string	file = (location.root.empty() ? config.root : location.root) + path;
+	if (stat(file.c_str(), &info) != 0) {
+		return (errorResponse(404, "404 Not Found"));
+	}
+	// std::remove also deletes empty folders, so only files get there
+	if (!S_ISREG(info.st_mode) || std::remove(file.c_str()) != 0) {
+		return (errorResponse(403, "403 Forbidden"));
+	}
+	ResponseBuilder builder;
+	return (builder.setStatusCode(204).build());
 }
 
 Location Server::findLocation(const ServerConfig &config, const std::string &path) {

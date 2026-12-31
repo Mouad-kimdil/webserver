@@ -2,7 +2,7 @@
 #include "ResponseBuilder.hpp"
 #include <sys/wait.h>
 
-static std::string	errorResponse(int code, const std::string &text) {
+std::string	Server::errorResponse(int code, const std::string &text) {
 	ResponseBuilder	builder;
 
 	return (builder.setStatusCode(code)

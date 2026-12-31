@@ -102,6 +102,7 @@ class Server {
 		std::string							generateResponse(const HttpRequest &request, const ServerConfig &config);
 		std::string							handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location);
 		std::string							handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config);
+		std::string							handleDeleteRequest(const std::string &uri, const ServerConfig &config);
 
 		// Request routing
 		Location							findLocation(const ServerConfig &config, const std::string &path);
@@ -110,6 +111,7 @@ class Server {
 		// HTTP utilities
 		std::string							getErrorPage(int statusCode, ServerConfig& config);
 		std::string							getStatusLine(int statusCode);
+		std::string							errorResponse(int code, const std::string &text);
 
 		std::string							getContentType(const std::string &fileName);
 
