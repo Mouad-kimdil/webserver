@@ -108,7 +108,7 @@ void Location::setLocationDirectives(Location &loc, const std::vector<std::strin
             Logger::logError(WARN, "duplicate root directive in location block, ignoring");
             return;
         }
-        loc.root = args[1];
+        loc.root = WebServeUtils::toProjectPath(args[1]);
     }
     else if (args[0] == "index")
     {
@@ -187,7 +187,7 @@ void Location::setLocationDirectives(Location &loc, const std::vector<std::strin
                 Logger::logError(WARN, "duplicate upload_path directive in location block, ignoring");
                 return ;
             }
-            loc.uploadPath = args[1]; // TODO check for path .
+            loc.uploadPath = WebServeUtils::toProjectPath(args[1]);
         }
         else
             throw ConfigException("Not Valid Upload Path");
@@ -201,7 +201,7 @@ void Location::setLocationDirectives(Location &loc, const std::vector<std::strin
             Logger::logError(WARN, "duplicate alias directive in location block, ignoring");
             return ;
         }
-        loc.alias = args[1];
+        loc.alias = WebServeUtils::toProjectPath(args[1]);
     }
     else if (args[0] == "error_page")
     {

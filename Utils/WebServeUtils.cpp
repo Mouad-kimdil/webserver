@@ -237,3 +237,17 @@ char WebServeUtils::toLower(char c)
 {
     return (c >= 'A' && c <= 'Z' ? (c + 32) : c);
 }
+
+// a path from the config always starts from the project folder: "/var/www" -> "./var/www"
+std::string WebServeUtils::toProjectPath(const std::string &path)
+{
+    std::vector<std::string> parts = splitWithChar(path, '/');
+    for (size_t i = 0; i < parts.size(); i++)
+    {
+        if (parts[i] == "..")
+            throw ConfigException("'..' is not allowed in path " + path);
+    }
+    if (path[0] == '/')
+        return ("." + path);
+    return (path);
+}

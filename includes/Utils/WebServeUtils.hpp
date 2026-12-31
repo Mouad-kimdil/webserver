@@ -41,4 +41,5 @@ namespace WebServeUtils
     bool isValidHttpStatusCode(int code);
     size_t toBytes(char c, size_t num);
     char toLower(char c);
+    std::string toProjectPath(const std::string &path);
 };

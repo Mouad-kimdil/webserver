@@ -143,7 +143,7 @@ void ServerConfig::setServerDirectives(ServerConfig &conf, const std::vector<std
             Logger::logError(WARN, "duplicate root directive in server block, ignoring");
             return;
         }
-        conf.root = args[1];
+        conf.root = WebServeUtils::toProjectPath(args[1]);
     }
     else if (args[0] == "client_max_body_size")
     {

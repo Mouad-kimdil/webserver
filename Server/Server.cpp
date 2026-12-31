@@ -87,6 +87,7 @@ void Server::setupSocket(const std::pair<std::string, std::string> &param) {
 		close(sockfd);
 		throw std::runtime_error("fcntl failed");
 	}
+	fcntl(sockfd, F_SETFD, FD_CLOEXEC);
 	if (!_eventPoller.addFd(sockfd, true, false)) {
 		close(sockfd);
 		throw std::runtime_error("Failed to add server socket to event poller");
@@ -116,6 +117,7 @@ void Server::acceptNewConnections(int serverFd) {
 			close(clientFd);
 			continue ;
 		}
+		fcntl(clientFd, F_SETFD, FD_CLOEXEC);
 		if (!_eventPoller.addFd(clientFd, true, false)) {
 			close(clientFd);
 			continue ;
@@ -142,6 +144,9 @@ void Server::handleConnectionRead(int clientFd) {
 	ssize_t				bytes = recv(clientFd, buffer, BUFFER_SIZE - 1, 0);
 	if (bytes <= 0) {
 		closeConnection(clientFd);
+		return ;
+	}
+	if (conn.state == WAITING_CGI) {
 		return ;
 	}
 	conn.lastActivity = time(NULL);
@@ -308,6 +313,7 @@ void	Server::processChunkedData(ClientConnection &conn) {
 }
 
 void Server::closeConnection(int clientFd) {
+	endCgi(clientFd);
 	_eventPoller.removeFd(clientFd);
 	_connections.erase(clientFd);
 	close(clientFd);
@@ -344,6 +350,9 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		}
 		else {
 			conn.keepAlive = true;
+		}
+		if (startCgi(conn, request, config)) {
+			return ;
 		}
 		std::string response = generateResponse(request, config);
 		conn.writeBuffer = response;
@@ -389,10 +398,11 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 		.build();
 }
 
+// path must already be URL-decoded; the result can never go above the root
 std::string	Server::normalize(const std::string &path) {
 	std::vector<std::string>	parts;
 	std::string					segment;
-	std::istringstream			ss(path);
+	std::istringstream			ss(path.c_str());
 
 	while (std::getline(ss, segment, '/')) {
 		if (segment.empty() || segment == ".") {
@@ -404,7 +414,7 @@ std::string	Server::normalize(const std::string &path) {
 			}
 			continue ;
 		}
-		parts.push_back(RequestParser::urlDecode(segment));
+		parts.push_back(segment);
 	}
 	std::string	result;
 	for (size_t i = 0; i < parts.size(); i++) {
@@ -439,7 +449,7 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 				.build();
 		}
 		
-		std::string filePath = "var/www/html/" + filename;
+		std::string filePath = "var/www/html" + normalize(filename);
 		std::ifstream file(filePath.c_str());
 		if (!file.is_open()) {
 			ResponseBuilder builder;
@@ -548,13 +558,13 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 	}
 	
 	std::string root = location.root;
-	if (root.empty() || root == "/") {
+	if (root.empty()) {
 		root = "var/www/html";
 	}
 	if (!root.empty() && root[root.size() - 1] == '/') {
 		root.erase(root.size() - 1);
 	}
-	std::string normalizedPath = normalize(path);
+	std::string normalizedPath = normalize(RequestParser::urlDecode(path));
 	std::string fullPath = root + normalizedPath;
 	
 	struct stat info;
@@ -724,7 +734,10 @@ void Server::run() {
 		}
 		for (size_t i = 0; i < events.size(); i++) {
 			Event &e = events[i];
-			if (isServerSocket(e.fd)) {
+			if (_cgiPipes.find(e.fd) != _cgiPipes.end()) {
+				handleCgiEvent(e);
+			}
+			else if (isServerSocket(e.fd)) {
 				if (e.readable) {
 					acceptNewConnections(e.fd);
 				}
@@ -739,6 +752,8 @@ void Server::run() {
 			}
 		}
 		
+		checkCgis();
+
 		time_t now = time(NULL);
 		if (now - lastCleanup > CLEANUP_INTERVAL) {
 			cleanupIdleConnections();

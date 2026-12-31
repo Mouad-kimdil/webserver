@@ -78,8 +78,8 @@ int	 EventPoller::waitEvent(std::vector<Event> &events, int timeOutMs) {
 		Event	e;
 
 		e.fd = evlist[i].data.fd;
-		e.readable = evlist[i].events & EPOLLIN;
-		e.writable = evlist[i].events & EPOLLOUT;
+		e.readable = evlist[i].events & (EPOLLIN | EPOLLHUP | EPOLLERR);
+		e.writable = evlist[i].events & (EPOLLOUT | EPOLLERR);
 		events.push_back(e);
 	}
 	return (n);

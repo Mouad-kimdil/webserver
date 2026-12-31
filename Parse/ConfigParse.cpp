@@ -147,7 +147,7 @@ void ConfigParse::parseGlobalDirs()
         throw ConfigException("simple directives must end with ';'");
     else
         _i++;
-    _errorLog = args[0];
+    _errorLog = WebServeUtils::toProjectPath(args[0]);
 }
 
 void ConfigParse::parse()

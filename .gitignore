@@ -28,7 +28,8 @@ webserv
 
 # Test files
 testers/
-var/www/html/uploads/
+var/www/html/uploads/*
+!var/www/html/uploads/.gitkeep
 
 # Large files
 *.mp4

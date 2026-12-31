@@ -27,15 +27,19 @@
 #include "RequestParser.hpp"
 #include "ServerConfig.hpp"
 #include "ConfigParse.hpp"
+#include "CgiHandler.hpp"
 
 #define BACKLOG 128
 #define	BUFFER_SIZE 4096
+#define CGI_TIMEOUT 25				// seconds
+#define CGI_MAX_OUTPUT 104857600	// 100 MB
 
 
 enum ConnectionState {
 	READING_HEADERS,
 	READING_BODY,
 	PROCESSING,
+	WAITING_CGI,
 	WRITING_RESPONSE,
 	KEEP_ALIVE_IDLE
 };
@@ -121,6 +125,17 @@ class Server {
 
 		// Event handling
 		EventPoller							_eventPoller;
+
+		// CGI
+		std::map<int, CgiProcess>			_cgis;			// client fd -> its running script
+		std::map<int, int>					_cgiPipes;		// pipe fd   -> client fd
+		std::vector<int>					_closeLater;	// pipes to close after this round of events
+		bool								startCgi(ClientConnection &conn, const HttpRequest &request, const ServerConfig &config);
+		void								handleCgiEvent(const Event &e);
+		void								checkCgis();
+		void								endCgi(int clientFd);
+		void								closeCgiPipe(int &fd);
+		void								queueResponse(ClientConnection &conn, const std::string &response);
 
 
 

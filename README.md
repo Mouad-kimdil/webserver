@@ -96,6 +96,8 @@ For setup requirements and expected directory layout, see the [42 webserv tester
 
 The server uses an NGINX-like configuration format. Configuration files are located in the `configs/` directory.
 
+A path that starts with `/` means the project folder, so `/var/www/html` is `./var/www/html`. Only CGI interpreters are real paths on the machine.
+
 ### Configuration Example
 
 ```nginx
@@ -156,8 +158,9 @@ http {
 ```
 webserver/
 ├── configs/                 # Configuration files
-│   ├── default.conf
-│   └── test_server.conf
+│   ├── default.conf         # Main config, one location per feature
+│   ├── multi_server.conf    # Three websites
+│   └── invalid.conf         # Parse errors, must fail
 ├── includes/                # Header files
 │   ├── Parse/
 │   ├── Request/
@@ -169,7 +172,11 @@ webserver/
 ├── Response/                # HTTP response building
 ├── Server/                  # Core server implementation
 ├── Utils/                   # Utility functions
-├── var/www/                 # Default web content directory
+├── var/www/                 # All web content
+│   ├── html/                # Main site (errors, files, private, uploads)
+│   ├── cgi-bin/             # CGI scripts
+│   ├── blog/                # Second site
+│   └── shop/                # Third site
 ├── resources/               # Documentation and references
 ├── Subject/                 # Project subject and requirements
 ├── testers/                 # 42 test binaries (local only, not tracked)

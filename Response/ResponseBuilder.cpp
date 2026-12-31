@@ -40,6 +40,8 @@ std::string ResponseBuilder::getStatusLine(int code) {
 		case 413: oss << "Payload Too Large"; break;
 		case 500: oss << "Internal Server Error"; break;
 		case 501: oss << "Not Implemented"; break;
+		case 502: oss << "Bad Gateway"; break;
+		case 504: oss << "Gateway Timeout"; break;
 		default: oss << "Error"; break;
 	}
 		
