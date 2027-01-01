@@ -192,6 +192,12 @@ void	Server::receiveData(ClientConnection &conn, const char *data, size_t length
 			refuse(conn, error);
 			return ;
 		}
+		// curl waits for this answer before it sends a big body
+		if (body.empty() && (conn.isChunked || conn.contentLength > 0) && conn.httpVersion == "HTTP/1.1"
+			&& RequestParser::toLower(getHeaderValue(conn.headers, "Expect")) == "100-continue") {
+			conn.writeBuffer = "HTTP/1.1 100 Continue\r\n\r\n";
+			_eventPoller.modifyFd(conn.fd, true, true);
+		}
 		receiveBody(conn, body.data(), body.size());
 	}
 	catch (const std::exception &e) {
@@ -281,7 +287,7 @@ void	Server::handleConnectionWrite(int clientFd) {
 		return ;
 	}
 	ClientConnection &conn = it->second;
-	if (conn.writeBuffer.empty() || conn.state != WRITING_RESPONSE) {
+	if (conn.writeBuffer.empty()) {
 		return ;
 	}
 	const char	*data = conn.writeBuffer.c_str() + conn.writeOffset;
@@ -294,7 +300,13 @@ void	Server::handleConnectionWrite(int clientFd) {
 	conn.writeOffset += sent;
 	conn.lastActivity = time(NULL);
 	if (conn.writeOffset >= conn.writeBuffer.length()) {
-		if (conn.keepAlive) {
+		// only "100 Continue" was sent, the real answer comes later
+		if (conn.state != WRITING_RESPONSE) {
+			conn.writeBuffer.clear();
+			conn.writeOffset = 0;
+			_eventPoller.modifyFd(clientFd, true, false);
+		}
+		else if (conn.keepAlive) {
 			conn.readBuffer.clear();
 			conn.writeBuffer.clear();
 			conn.writeOffset = 0;
@@ -442,18 +454,11 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 			queueResponse(conn, saveUpload(conn));
 			return ;
 		}
-		std::string response = generateResponse(request, config, location);
-		conn.writeBuffer = response;
-		conn.writeOffset = 0;
-		conn.state = WRITING_RESPONSE;
-		_eventPoller.modifyFd(conn.fd, false, true);
+		queueResponse(conn, generateResponse(request, config, location));
 	}
 	catch (const std::exception &e) {
-		conn.writeBuffer = errorResponse(500, "500 Internal Server Error", conn.config);
-		conn.writeOffset = 0;
-		conn.state = WRITING_RESPONSE;
 		conn.keepAlive = false;
-		_eventPoller.modifyFd(conn.fd, false, true);
+		queueResponse(conn, errorResponse(500, "500 Internal Server Error", conn.config));
 	}
 }
 

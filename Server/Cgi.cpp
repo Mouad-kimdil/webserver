@@ -12,8 +12,8 @@ std::string	Server::errorResponse(int code, const std::string &text, const Serve
 }
 
 void	Server::queueResponse(ClientConnection &conn, const std::string &response) {
-	conn.writeBuffer = response;
-	conn.writeOffset = 0;
+	// append: a "100 Continue" may still be waiting there
+	conn.writeBuffer.append(response);
 	conn.state = WRITING_RESPONSE;
 	conn.lastActivity = time(NULL);
 	_eventPoller.modifyFd(conn.fd, false, true);
