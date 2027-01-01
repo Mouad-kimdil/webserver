@@ -2,12 +2,12 @@
 #include "ResponseBuilder.hpp"
 #include <sys/wait.h>
 
-std::string	Server::errorResponse(int code, const std::string &text) {
+std::string	Server::errorResponse(int code, const std::string &text, const ServerConfig &config) {
 	ResponseBuilder	builder;
 
 	return (builder.setStatusCode(code)
 		.setContentType("text/html")
-		.setBody("<html><body><h1>" + text + "</h1></body></html>")
+		.setBody(getErrorPage(code, text, config))
 		.build());
 }
 
@@ -36,15 +36,15 @@ bool	Server::startCgi(ClientConnection &conn, const HttpRequest &request, const 
 		return (false);
 	}
 	if (location.allowedMethods.find(method) == location.allowedMethods.end()) {
-		queueResponse(conn, errorResponse(405, "405 Method Not Allowed"));
+		queueResponse(conn, errorResponse(405, "405 Method Not Allowed", config));
 		return (true);
 	}
 	if (stat(script.file.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
-		queueResponse(conn, errorResponse(404, "404 Not Found"));
+		queueResponse(conn, errorResponse(404, "404 Not Found", config));
 		return (true);
 	}
 	if (access(script.file.c_str(), R_OK) != 0) {
-		queueResponse(conn, errorResponse(403, "403 Forbidden"));
+		queueResponse(conn, errorResponse(403, "403 Forbidden", config));
 		return (true);
 	}
 
@@ -61,7 +61,7 @@ bool	Server::startCgi(ClientConnection &conn, const HttpRequest &request, const 
 	}
 	if (!CgiHandler::start(cgi, script.interpreter, script.file,
 			CgiHandler::buildEnv(request, script, name, port.str(), cgi.body.size()))) {
-		queueResponse(conn, errorResponse(500, "500 Internal Server Error"));
+		queueResponse(conn, errorResponse(500, "500 Internal Server Error", config));
 		return (true);
 	}
 	_eventPoller.addFd(cgi.outFd, true, false);
@@ -117,11 +117,11 @@ void	Server::checkCgis() {
 		if (cgi.done) {
 			response = CgiHandler::buildResponse(cgi.output);
 			if (response.empty()) {
-				response = errorResponse(502, "502 Bad Gateway");
+				response = errorResponse(502, "502 Bad Gateway", _connections[current->first].config);
 			}
 		}
 		else if (time(NULL) - cgi.startTime > CGI_TIMEOUT) {
-			response = errorResponse(504, "504 Gateway Timeout");
+			response = errorResponse(504, "504 Gateway Timeout", _connections[current->first].config);
 		}
 		else {
 			continue ;

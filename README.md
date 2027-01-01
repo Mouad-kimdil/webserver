@@ -146,7 +146,7 @@ http {
 | `server_name` | Virtual host names |
 | `root` | Document root directory |
 | `index` | Default index file |
-| `error_page` | Custom error page paths |
+| `error_page` | Custom error pages, inside the site's `root` |
 | `client_max_body_size` | Maximum allowed request body size |
 | `allowed_methods` | Permitted HTTP methods |
 | `autoindex` | Enable/disable directory listing |

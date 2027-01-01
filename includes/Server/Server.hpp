@@ -70,6 +70,7 @@ struct ClientConnection {
     std::string     method;         // GET, POST, DELETE
     std::string     uri;            // /path/to/resource
     std::string     httpVersion;    // HTTP/1.1
+    ServerConfig    config;         // the site that the last request asked for
     
     ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
                         writeOffset(0), lastActivity(0), keepAlive(false),
@@ -110,9 +111,9 @@ class Server {
 
 
 		// HTTP utilities
-		std::string							getErrorPage(int statusCode, ServerConfig& config);
+		std::string							getErrorPage(int statusCode, const std::string &text, const ServerConfig &config);
 		std::string							getStatusLine(int statusCode);
-		std::string							errorResponse(int code, const std::string &text);
+		std::string							errorResponse(int code, const std::string &text, const ServerConfig &config);
 
 		std::string							getContentType(const std::string &fileName);
 

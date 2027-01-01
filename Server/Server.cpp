@@ -332,6 +332,10 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		
 		ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
 		Location location = findLocation(config, request.requestLine.uri);
+		// insert() keeps existing keys: the location's pages win over the server's
+		location.errorPage.insert(config.errorPage.begin(), config.errorPage.end());
+		config.errorPage = location.errorPage;
+		conn.config = config;
 		
 		// Log client connection details
 		std::cout << "Client connected - Method: " << request.requestLine.method 
@@ -363,12 +367,7 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		_eventPoller.modifyFd(conn.fd, false, true);
 	}
 	catch (const std::exception &e) {
-		ResponseBuilder builder;
-		std::string errorResponse = builder.setStatusCode(500)
-			.setContentType("text/html")
-			.setBody("<html><body><h1>500 Internal Server Error</h1></body></html>")
-			.build();
-		conn.writeBuffer = errorResponse;
+		conn.writeBuffer = errorResponse(500, "500 Internal Server Error", conn.config);
 		conn.writeOffset = 0;
 		conn.state = WRITING_RESPONSE;
 		conn.keepAlive = false;
@@ -383,11 +382,7 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 	Location location = findLocation(config, request.requestLine.uri);
 	if (!location.allowedMethods.empty() && 
 		location.allowedMethods.find(request.requestLine.method) == location.allowedMethods.end()) {
-		ResponseBuilder builder;
-		return builder.setStatusCode(405)
-			.setContentType("text/html")
-			.setBody("<html><body><h1>405 Method Not Allowed</h1></body></html>")
-			.build();
+		return (errorResponse(405, "405 Method Not Allowed", config));
 	}
 	if (request.requestLine.method == "GET") {
 		return (handleGetRequest(request.requestLine.uri, config, location));
@@ -395,12 +390,7 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 	else if (request.requestLine.method == "POST") {
 		return (handlePostRequest(request.requestLine.uri, request.body, config));
 	}
-
-	ResponseBuilder builder;
-	return builder.setStatusCode(501)
-		.setContentType("text/html")
-		.setBody("<html><body><h1>501 Not Implemented</h1></body></html>")
-		.build();
+	return (errorResponse(501, "501 Not Implemented", config));
 }
 
 // path must already be URL-decoded; the result can never go above the root
@@ -432,8 +422,6 @@ std::string	Server::normalize(const std::string &path) {
 }
 
 std::string Server::handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location) {
-	(void)config;
-	
 	// Handle /view endpoint for file viewing
 	if (path.find("/view") == 0) {
 		std::string filename = "";
@@ -447,21 +435,13 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 		}
 		
 		if (filename.empty()) {
-			ResponseBuilder builder;
-			return builder.setStatusCode(400)
-				.setContentType("text/html")
-				.setBody("<html><body><h1>400 Bad Request</h1><p>Missing file parameter</p></body></html>")
-				.build();
+			return (errorResponse(400, "400 Bad Request", config));
 		}
 		
 		std::string filePath = "var/www/html" + normalize(filename);
 		std::ifstream file(filePath.c_str());
 		if (!file.is_open()) {
-			ResponseBuilder builder;
-			return builder.setStatusCode(404)
-				.setContentType("text/html")
-				.setBody("<html><body><h1>404 Not Found</h1><p>File not found</p></body></html>")
-				.build();
+			return (errorResponse(404, "404 Not Found", config));
 		}
 		
 		file.close();
@@ -574,11 +554,7 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 	
 	struct stat info;
 	if (stat(fullPath.c_str(), &info) != 0) {
-		ResponseBuilder builder;
-		return builder.setStatusCode(404)
-			.setContentType("text/html")
-			.setBody("<html><body><h1>404 Not Found</h1></body></html>")
-			.build();
+		return (errorResponse(404, "404 Not Found", config));
 	}
 	if (S_ISDIR(info.st_mode)) {
 		std::string indexFile = fullPath + "/" + (location.index.empty() ? "index.html" : *location.index.begin());
@@ -589,11 +565,7 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 	}
 	std::ifstream file(fullPath.c_str(), std::ios::binary);
 	if (!file.is_open()) {
-		ResponseBuilder builder;
-		return builder.setStatusCode(403)
-			.setContentType("text/html")
-			.setBody("<html><body><h1>403 Forbidden</h1></body></html>")
-			.build();
+		return (errorResponse(403, "403 Forbidden", config));
 	}
 	std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 	file.close();
@@ -612,7 +584,7 @@ std::string Server::generateDirectoryListing(const std::string &folder, const st
 	DIR						*dir;
 
 	if (findLocation(config, base).autoindex != 1 || (dir = opendir(folder.c_str())) == NULL) {
-		return (errorResponse(403, "403 Forbidden"));
+		return (errorResponse(403, "403 Forbidden", config));
 	}
 	while ((entry = readdir(dir)) != NULL) {
 		std::string	name = entry->d_name;
@@ -642,9 +614,6 @@ std::string Server::generateDirectoryListing(const std::string &folder, const st
 }
 
 std::string Server::handlePostRequest(const std::string &path, const std::string &body, const ServerConfig &config) {
-	(void) config;
-
-	
 	if (path == "/") {
 		// Redirect back to home page after POST
 		ResponseBuilder builder;
@@ -679,11 +648,7 @@ std::string Server::handlePostRequest(const std::string &path, const std::string
 	}
 	
 	// For other paths, return 405 Method Not Allowed
-	ResponseBuilder builder;
-	return builder.setStatusCode(405)
-		.setContentType("text/html")
-		.setBody("<html><body><h1>405 Method Not Allowed</h1></body></html>")
-		.build();
+	return (errorResponse(405, "405 Method Not Allowed", config));
 }
 
 std::string Server::handleDeleteRequest(const std::string &uri, const ServerConfig &config) {
@@ -692,15 +657,15 @@ std::string Server::handleDeleteRequest(const std::string &uri, const ServerConf
 	struct stat	info;
 
 	if (location.allowedMethods.find("DELETE") == location.allowedMethods.end()) {
-		return (errorResponse(405, "405 Method Not Allowed"));
+		return (errorResponse(405, "405 Method Not Allowed", config));
 	}
 	std::string	file = (location.root.empty() ? config.root : location.root) + path;
 	if (stat(file.c_str(), &info) != 0) {
-		return (errorResponse(404, "404 Not Found"));
+		return (errorResponse(404, "404 Not Found", config));
 	}
 	// std::remove also deletes empty folders, so only files get there
 	if (!S_ISREG(info.st_mode) || std::remove(file.c_str()) != 0) {
-		return (errorResponse(403, "403 Forbidden"));
+		return (errorResponse(403, "403 Forbidden", config));
 	}
 	ResponseBuilder builder;
 	return (builder.setStatusCode(204).build());
@@ -819,20 +784,20 @@ size_t Server::getActivateConnections() const {
 }
 
 
-std::string Server::getErrorPage(int statusCode, ServerConfig &config) {
-	std::map<int, std::string>::iterator it = config.errorPage.find(statusCode);
+std::string Server::getErrorPage(int statusCode, const std::string &text, const ServerConfig &config) {
+	std::map<int, std::string>::const_iterator	it = config.errorPage.find(statusCode);
+	struct stat									info;
+
 	if (it != config.errorPage.end()) {
-		std::ifstream file(it->second.c_str());
-		if (file.is_open()) {
-			std::string content((std::istreambuf_iterator<char>(file)), 
-							   std::istreambuf_iterator<char>());
-			file.close();
-			return content;
+		std::string	page = config.root + it->second;
+		if (stat(page.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0) {
+			std::ifstream file(page.c_str(), std::ios::binary);
+			if (file.is_open()) {
+				return (std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>()));
+			}
 		}
 	}
-	std::ostringstream oss;
-	oss << statusCode;
-	return "<html><body><h1>Error " + oss.str() + "</h1></body></html>";
+	return ("<html><body><h1>" + text + "</h1></body></html>");
 }
 
 ServerConfig Server::findServerConfig(int serverFd, const std::string &hostHeader) {

@@ -205,14 +205,14 @@ void Location::setLocationDirectives(Location &loc, const std::vector<std::strin
     }
     else if (args[0] == "error_page")
     {
-        if (args.size() != 3)
-            setLocationErrPage(loc, args);
+        if (args.size() < 3)
+            throw ConfigException("Not Valid error_page");
         if (loc.errorPage.find(std::atoi(args[1].c_str())) != loc.errorPage.end())
         {
             Logger::logError(WARN, "duplicate error_page directive in location block, ignoring");
             return ;
         }
-        loc.errorPage[0] = args[1];
+        setLocationErrPage(loc, args);
     }
     else
         throw ConfigException("Not Valid Location Directive " + args[0]);
