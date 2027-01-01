@@ -70,10 +70,12 @@ void Location::setLocationMaxBodySize(Location &loc, const std::string &str)
 void Location::setLocationReturn(Location &loc, const std::vector<std::string> &args)
 {
     int code = std::atoi(args[1].c_str());
-    if (args.size() == 2 && WebServeUtils::isValidHttpStatusCode(code))
-        loc.redirect = std::make_pair(std::atoi(args[1].c_str()), "");
-    else if (args.size() == 3 && WebServeUtils::isValidHttpStatusCode(code))
+    bool isRedirect = (code == 301 || code == 302 || code == 303 || code == 307 || code == 308);
+
+    if (args.size() == 3 && isRedirect)
         loc.redirect = std::make_pair(code, args[2]);
+    else if (args.size() == 2 && code >= 400 && code < 600)
+        loc.redirect = std::make_pair(code, "");
     else
         throw ConfigException("Not Valid Return Args");
 }

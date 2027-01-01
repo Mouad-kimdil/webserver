@@ -103,6 +103,7 @@ class Server {
 		std::string							generateResponse(const HttpRequest &request, const ServerConfig &config);
 		std::string							handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location);
 		std::string							handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config);
+		std::string							redirectResponse(const std::pair<int, std::string> &redirect, const ServerConfig &config);
 		std::string							generateDirectoryListing(const std::string &folder, const std::string &path, const ServerConfig &config);
 		std::string							handleDeleteRequest(const std::string &uri, const ServerConfig &config);
 

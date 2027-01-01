@@ -32,7 +32,10 @@ std::string ResponseBuilder::getStatusLine(int code) {
 		case 204: oss << "No Content"; break;
 		case 301: oss << "Moved Permanently"; break;
 		case 302: oss << "Found"; break;
+		case 303: oss << "See Other"; break;
 		case 304: oss << "Not Modified"; break;
+		case 307: oss << "Temporary Redirect"; break;
+		case 308: oss << "Permanent Redirect"; break;
 		case 400: oss << "Bad Request"; break;
 		case 403: oss << "Forbidden"; break;
 		case 404: oss << "Not Found"; break;

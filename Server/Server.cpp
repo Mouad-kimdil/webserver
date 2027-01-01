@@ -331,7 +331,9 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		}
 		
 		ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
-		Location location = findLocation(config, request.requestLine.uri);
+		const std::string &uri = request.requestLine.uri;
+		// the final "/" makes "/old" match "location /old/" too
+		Location location = findLocation(config, normalize(RequestParser::urlDecode(uri.substr(0, uri.find('?')))) + "/");
 		// insert() keeps existing keys: the location's pages win over the server's
 		location.errorPage.insert(config.errorPage.begin(), config.errorPage.end());
 		config.errorPage = location.errorPage;
@@ -356,6 +358,10 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		}
 		else {
 			conn.keepAlive = true;
+		}
+		if (location.redirect.first != -1) {
+			queueResponse(conn, redirectResponse(location.redirect, config));
+			return ;
 		}
 		if (startCgi(conn, request, config)) {
 			return ;
@@ -574,6 +580,20 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 		.setContentType(getContentType(fullPath))
 		.setBody(content)
 		.build();
+}
+
+std::string Server::redirectResponse(const std::pair<int, std::string> &redirect, const ServerConfig &config) {
+	if (redirect.second.empty()) {
+		std::ostringstream	text;
+		text << "Error " << redirect.first;
+		return (errorResponse(redirect.first, text.str(), config));
+	}
+	ResponseBuilder builder;
+	return (builder.setStatusCode(redirect.first)
+		.setHeader("Location", redirect.second)
+		.setContentType("text/html")
+		.setBody("<html><body><h1>Redirecting...</h1></body></html>")
+		.build());
 }
 
 std::string Server::generateDirectoryListing(const std::string &folder, const std::string &path, const ServerConfig &config) {
