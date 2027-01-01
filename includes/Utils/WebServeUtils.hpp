@@ -42,4 +42,6 @@ namespace WebServeUtils
     size_t toBytes(char c, size_t num);
     char toLower(char c);
     std::string toProjectPath(const std::string &path);
+    std::string escapeHtml(const std::string &str);
+    std::string encodeUrl(const std::string &path);
 };

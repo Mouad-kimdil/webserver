@@ -251,3 +251,45 @@ std::string WebServeUtils::toProjectPath(const std::string &path)
         return ("." + path);
     return (path);
 }
+
+std::string WebServeUtils::escapeHtml(const std::string &str)
+{
+    std::string result;
+
+    for (size_t i = 0; i < str.length(); i++)
+    {
+        if (str[i] == '<')
+            result += "&lt;";
+        else if (str[i] == '>')
+            result += "&gt;";
+        else if (str[i] == '&')
+            result += "&amp;";
+        else if (str[i] == '"')
+            result += "&quot;";
+        else
+            result += str[i];
+    }
+    return (result);
+}
+
+// "my file.txt" -> "my%20file.txt"
+std::string WebServeUtils::encodeUrl(const std::string &path)
+{
+    const std::string safe = "/-_.~";
+    const char *hex = "0123456789ABCDEF";
+    std::string result;
+
+    for (size_t i = 0; i < path.length(); i++)
+    {
+        unsigned char c = path[i];
+        if (ischar(c) || isdigit(c) || safe.find(c) != std::string::npos)
+            result += c;
+        else
+        {
+            result += '%';
+            result += hex[c >> 4];
+            result += hex[c & 15];
+        }
+    }
+    return (result);
+}

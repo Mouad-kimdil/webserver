@@ -4,6 +4,7 @@
 #include "ResponseBuilder.hpp"
 #include <sys/stat.h>
 #include <cstdio>
+#include <dirent.h>
 
 volatile sig_atomic_t g_shutdown = 0;
 
@@ -580,30 +581,11 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 			.build();
 	}
 	if (S_ISDIR(info.st_mode)) {
-		if (!location.index.empty()) {
-			std::string indexName = *location.index.begin();
-			std::string indexFile = fullPath + "/" + indexName;
-			if (stat(indexFile.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
-				fullPath = indexFile;
-			} else {
-				ResponseBuilder builder;
-				return builder.setStatusCode(403)
-					.setContentType("text/html")
-					.setBody("<html><body><h1>403 Forbidden</h1></body></html>")
-					.build();
-			}
-		} else {
-			std::string indexFile = fullPath + "/index.html";
-			if (stat(indexFile.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
-				fullPath = indexFile;
-			} else {
-				ResponseBuilder builder;
-				return builder.setStatusCode(403)
-					.setContentType("text/html")
-					.setBody("<html><body><h1>403 Forbidden</h1></body></html>")
-					.build();
-			}
+		std::string indexFile = fullPath + "/" + (location.index.empty() ? "index.html" : *location.index.begin());
+		if (stat(indexFile.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+			return (generateDirectoryListing(fullPath, normalizedPath, config));
 		}
+		fullPath = indexFile;
 	}
 	std::ifstream file(fullPath.c_str(), std::ios::binary);
 	if (!file.is_open()) {
@@ -620,6 +602,43 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 		.setContentType(getContentType(fullPath))
 		.setBody(content)
 		.build();
+}
+
+std::string Server::generateDirectoryListing(const std::string &folder, const std::string &path, const ServerConfig &config) {
+	std::string				base = (path == "/") ? path : path + "/";
+	std::set<std::string>	names;
+	struct dirent			*entry;
+	struct stat				info;
+	DIR						*dir;
+
+	if (findLocation(config, base).autoindex != 1 || (dir = opendir(folder.c_str())) == NULL) {
+		return (errorResponse(403, "403 Forbidden"));
+	}
+	while ((entry = readdir(dir)) != NULL) {
+		std::string	name = entry->d_name;
+		if (name[0] == '.') {
+			continue ;
+		}
+		if (stat((folder + "/" + name).c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
+			name += "/";
+		}
+		names.insert(name);
+	}
+	closedir(dir);
+
+	std::string	title = "Index of " + WebServeUtils::escapeHtml(base);
+	std::string	body = "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>" + title
+		+ "</title></head>\n<body>\n<h1>" + title + "</h1>\n<ul>\n";
+	if (path != "/") {
+		body += "<li><a href=\"" + WebServeUtils::encodeUrl(path.substr(0, path.rfind('/') + 1)) + "\">../</a></li>\n";
+	}
+	for (std::set<std::string>::iterator it = names.begin(); it != names.end(); ++it) {
+		body += "<li><a href=\"" + WebServeUtils::encodeUrl(base + *it) + "\">"
+			+ WebServeUtils::escapeHtml(*it) + "</a></li>\n";
+	}
+	body += "</ul>\n</body>\n</html>\n";
+	ResponseBuilder builder;
+	return (builder.setStatusCode(200).setContentType("text/html").setBody(body).build());
 }
 
 std::string Server::handlePostRequest(const std::string &path, const std::string &body, const ServerConfig &config) {
