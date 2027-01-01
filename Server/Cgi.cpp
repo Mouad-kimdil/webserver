@@ -53,14 +53,9 @@ bool	Server::startCgi(ClientConnection &conn, const HttpRequest &request, const 
 	std::string			name = config.serverNames.empty() ? config.host : *config.serverNames.begin();
 
 	port << _serverSockets[conn.serverFd].first;
-	if (conn.isChunked) {
-		cgi.body = conn.bodyData;
-	}
-	else if (conn.contentLength > 0) {
-		cgi.body = conn.readBuffer.substr(conn.headerEndPos, conn.contentLength);
-	}
+	cgi.body = conn.body.memory();
 	if (!CgiHandler::start(cgi, script.interpreter, script.file,
-			CgiHandler::buildEnv(request, script, name, port.str(), cgi.body.size()))) {
+			CgiHandler::buildEnv(request, script, name, port.str(), conn.body.size()), conn.body.tmpFile())) {
 		queueResponse(conn, errorResponse(500, "500 Internal Server Error", config));
 		return (true);
 	}

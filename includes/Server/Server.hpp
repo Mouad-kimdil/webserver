@@ -28,9 +28,11 @@
 #include "ServerConfig.hpp"
 #include "ConfigParse.hpp"
 #include "CgiHandler.hpp"
+#include "RequestBody.hpp"
+#include "Upload.hpp"
 
 #define BACKLOG 128
-#define	BUFFER_SIZE 4096
+#define	BUFFER_SIZE 65536
 #define CGI_TIMEOUT 25				// seconds
 #define CGI_MAX_OUTPUT 104857600	// 100 MB
 
@@ -57,27 +59,32 @@ struct ClientConnection {
     long long       bodyBytesRead;
     bool            isChunked;
 	size_t			chunkSize;
-    long long       maxBodySize;
     
     // Chunked transfer state
-    enum ChunkState { READING_CHUNK_SIZE, READING_CHUNK_DATA } chunkState;
+    enum ChunkState { READING_CHUNK_SIZE, READING_CHUNK_DATA, READING_TRAILERS } chunkState;
     size_t          currentChunkSize;
     size_t          chunkBytesRead;
-    std::string     bodyData;       // Accumulated body content for chunked
+    std::string     chunkedData;    // received but not decoded yet
+    std::string     nextRequest;    // received after the end of the body
+    
+    RequestBody     body;
+    Upload          upload;
+    bool            isUpload;
+    bool            refused;        // the error is sent: ignore the rest of the body
     
     std::string     headers;        // Parsed headers (separated from body)
-    size_t          headerEndPos;   // Position where headers end
     std::string     method;         // GET, POST, DELETE
     std::string     uri;            // /path/to/resource
     std::string     httpVersion;    // HTTP/1.1
     ServerConfig    config;         // the site that the last request asked for
+    Location        location;
     
     ClientConnection() : fd(-1), serverFd(-1), state(READING_HEADERS),
                         writeOffset(0), lastActivity(0), keepAlive(false),
                         contentLength(-1), bodyBytesRead(0), isChunked(false),
-                        chunkSize(0), maxBodySize(1048576),
+                        chunkSize(0),
                         chunkState(READING_CHUNK_SIZE), currentChunkSize(0), chunkBytesRead(0),
-                        headerEndPos(0) {}
+                        isUpload(false), refused(false) {}
 };
 
 class Server {
@@ -94,15 +101,21 @@ class Server {
 		// connection lifecycle
 		void								acceptNewConnections(int serverFd);
 		void								handleConnectionRead(int clientFd);
+		void								receiveData(ClientConnection &conn, const char *data, size_t length);
+		int									prepareBody(ClientConnection &conn);
+		void								receiveBody(ClientConnection &conn, const char *data, size_t length);
+		int									storeBody(ClientConnection &conn, const char *data, size_t length);
+		void								refuse(ClientConnection &conn, int code);
 		void								handleConnectionWrite(int clientFd);
 		void								ProcessRequest(ClientConnection &conn);
 		void								closeConnection(int clientFd);
 		void								cleanupIdleConnections();
 
 		// Request processing
-		std::string							generateResponse(const HttpRequest &request, const ServerConfig &config);
+		std::string							generateResponse(const HttpRequest &request, const ServerConfig &config, const Location &location);
 		std::string							handleGetRequest(const std::string &path, const ServerConfig &config, const Location &location);
-		std::string							handlePostRequest(const std::string &path, const std::string &request, const ServerConfig &config);
+		std::string							handlePostRequest(const std::string &path, const ServerConfig &config);
+		std::string							saveUpload(ClientConnection &conn);
 		std::string							redirectResponse(const std::pair<int, std::string> &redirect, const ServerConfig &config);
 		std::string							generateDirectoryListing(const std::string &folder, const std::string &path, const ServerConfig &config);
 		std::string							handleDeleteRequest(const std::string &uri, const ServerConfig &config);
@@ -155,7 +168,7 @@ class Server {
 		bool		parseContentLength(const std::string &value, long long &result);
 		std::string	getHeaderValue(const std::string &headers, const std::string &headerName);
 		void		sendErrorAndClose(int clientFd, int errorCode);
-		void		processChunkedData(ClientConnection &conn);
+		int			processChunkedData(ClientConnection &conn, const char *received, size_t length);
 	public:
 		Server(const std::string &ConfigPath);
 		~Server();

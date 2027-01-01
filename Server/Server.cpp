@@ -143,101 +143,136 @@ void Server::handleConnectionRead(int clientFd) {
 	}
 	ClientConnection	&conn = it->second;
 	char				buffer[BUFFER_SIZE];
-	ssize_t				bytes = recv(clientFd, buffer, BUFFER_SIZE - 1, 0);
+	ssize_t				bytes = recv(clientFd, buffer, BUFFER_SIZE, 0);
 	if (bytes <= 0) {
 		closeConnection(clientFd);
 		return ;
 	}
-	if (conn.state == WAITING_CGI) {
+	if (conn.refused) {
+		return ;
+	}
+	if (conn.state != READING_HEADERS && conn.state != READING_BODY) {
+		conn.nextRequest.append(buffer, bytes);
+		if (conn.nextRequest.size() > BODY_IN_MEMORY) {
+			closeConnection(clientFd);
+		}
 		return ;
 	}
 	conn.lastActivity = time(NULL);
-	const size_t	MAX_HEADER_SIZE = 8192; // 8KB for headers
-	if (conn.state == READING_HEADERS && 
-		conn.readBuffer.length() + bytes > MAX_HEADER_SIZE) {
-		sendErrorAndClose(clientFd, 431); // Request Header Fields Too Large
-		return ;
-	}
-	conn.readBuffer.append(buffer, bytes);
-	if (conn.state == READING_HEADERS) {
-		size_t headerEnd = conn.readBuffer.find("\r\n\r\n");
-		if (headerEnd != std::string::npos) {
-			// Headers are complete, parse them
-			conn.headers = conn.readBuffer.substr(0, headerEnd);
-			conn.headerEndPos = headerEnd + 4;
-			// Parse request line (first line)
-			size_t firstLineEnd = conn.headers.find("\r\n");
-			if (firstLineEnd != std::string::npos) {
-				std::string requestLine = conn.headers.substr(0, firstLineEnd);
-				std::istringstream iss(requestLine);
-				iss >> conn.method >> conn.uri >> conn.httpVersion;
-			}
-			// Check for Transfer-Encoding: chunked
-			std::string transferEncoding = getHeaderValue(conn.headers, "Transfer-Encoding");
-			if (!transferEncoding.empty() && 
-				transferEncoding.find("chunked") != std::string::npos) {
-				conn.isChunked = true;
-				conn.contentLength = -1;
-				conn.state = READING_BODY;
-				conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
-				conn.currentChunkSize = 0;
-				conn.chunkBytesRead = 0;
-				processChunkedData(conn);
-				if (conn.state == PROCESSING) {
-					ProcessRequest(conn);
-				}
-				return ;
-			}
-			// Parse Content-Length
-			std::string contentLengthStr = getHeaderValue(conn.headers, "Content-Length");
-			if (!contentLengthStr.empty()) {
-				if (!parseContentLength(contentLengthStr, conn.contentLength)) {
-					sendErrorAndClose(clientFd, 400); // Bad Request
-					return ;
-				}
-				if (conn.contentLength > conn.maxBodySize) {
-					sendErrorAndClose(clientFd, 413); // Payload Too Large
-					return ;
-				}
-				size_t bodyStart = conn.headerEndPos;
-				size_t bodyReceived = conn.readBuffer.length() - bodyStart;
-				conn.bodyBytesRead = bodyReceived;
-				if (bodyReceived >= static_cast<size_t>(conn.contentLength)) {
-					conn.state = PROCESSING;
-					ProcessRequest(conn);
-				}
-				else {
-					// Need more body data
-					conn.state = READING_BODY;
-				}
-			}
-			else {
-				conn.contentLength = 0;
-				conn.state = PROCESSING;
-				ProcessRequest(conn);
-			}
-		}
-	}
-	else if (conn.state == READING_BODY) {
-		if (conn.isChunked) {
-			processChunkedData(conn);
-			if (conn.state == PROCESSING) {
-				ProcessRequest(conn);
-			}
+	receiveData(conn, buffer, bytes);
+}
+
+// conn may be closed after this call
+void	Server::receiveData(ClientConnection &conn, const char *data, size_t length) {
+	try {
+		if (conn.state == READING_BODY) {
+			receiveBody(conn, data, length);
 			return ;
 		}
-		size_t bodyStart = conn.headerEndPos;
-		size_t bodyReceived = conn.readBuffer.length() - bodyStart;
-		conn.bodyBytesRead = bodyReceived;
-		if (conn.contentLength > conn.maxBodySize) {
-			sendErrorAndClose(clientFd, 413);
+		const size_t	MAX_HEADER_SIZE = 8192; // 8KB for headers
+		conn.readBuffer.append(data, length);
+		// some clients send an empty line after a body
+		conn.readBuffer.erase(0, conn.readBuffer.find_first_not_of("\r\n"));
+		size_t	headerEnd = conn.readBuffer.find("\r\n\r\n");
+		if (std::min(headerEnd, conn.readBuffer.length()) > MAX_HEADER_SIZE) {
+			sendErrorAndClose(conn.fd, 431); // Request Header Fields Too Large
 			return ;
 		}
-		if (bodyReceived >= static_cast<size_t>(conn.contentLength)) {
+		if (headerEnd == std::string::npos) {
+			return ;
+		}
+		conn.headers = conn.readBuffer.substr(0, headerEnd);
+		std::istringstream	iss(conn.headers.substr(0, conn.headers.find("\r\n")));
+		iss >> conn.method >> conn.uri >> conn.httpVersion;
+
+		std::string	body = conn.readBuffer.substr(headerEnd + 4);
+		conn.readBuffer.erase(headerEnd + 4);
+		int	error = prepareBody(conn);
+		if (error != 0) {
+			refuse(conn, error);
+			return ;
+		}
+		receiveBody(conn, body.data(), body.size());
+	}
+	catch (const std::exception &e) {
+		refuse(conn, 500);
+	}
+}
+
+// chooses the site, its limit and where the body goes; returns 0 or the HTTP error code
+int	Server::prepareBody(ClientConnection &conn) {
+	std::string	path = normalize(RequestParser::urlDecode(conn.uri.substr(0, conn.uri.find('?'))));
+	std::string	length = getHeaderValue(conn.headers, "Content-Length");
+	CgiScript	script;
+
+	conn.state = READING_BODY;
+	conn.config = findServerConfig(conn.serverFd, getHeaderValue(conn.headers, "Host"));
+	// the final "/" makes "/old" match "location /old/" too
+	conn.location = findLocation(conn.config, path + "/");
+	// insert() keeps existing keys: the location's pages win over the server's
+	conn.location.errorPage.insert(conn.config.errorPage.begin(), conn.config.errorPage.end());
+	conn.config.errorPage = conn.location.errorPage;
+
+	conn.isChunked = RequestParser::toLower(getHeaderValue(conn.headers, "Transfer-Encoding")).find("chunked") != std::string::npos;
+	conn.contentLength = 0;
+	if (!conn.isChunked && !length.empty() && !parseContentLength(length, conn.contentLength)) {
+		return (400);
+	}
+	if (conn.contentLength > conn.location.ClientMaxBodySize) {
+		return (413);
+	}
+	conn.isUpload = conn.method == "POST" && !conn.location.uploadPath.empty()
+		&& conn.location.redirect.first == -1 && conn.location.allowedMethods.count("POST")
+		&& !CgiHandler::findScript(path, conn.location, conn.config.root, script);
+	if (conn.isUpload) {
+		return (conn.upload.start(getHeaderValue(conn.headers, "Content-Type"), conn.contentLength, conn.location.uploadPath));
+	}
+	return (conn.body.start(conn.contentLength, TMP_DIR) ? 0 : 500);
+}
+
+void	Server::receiveBody(ClientConnection &conn, const char *data, size_t length) {
+	int	error = 0;
+
+	if (conn.isChunked) {
+		error = processChunkedData(conn, data, length);
+	}
+	else {
+		size_t	useful = std::min(static_cast<long long>(length), conn.contentLength - conn.bodyBytesRead);
+		error = storeBody(conn, data, useful);
+		conn.nextRequest.append(data + useful, length - useful);
+		if (conn.bodyBytesRead == conn.contentLength) {
 			conn.state = PROCESSING;
-			ProcessRequest(conn);
 		}
 	}
+	if (error != 0) {
+		refuse(conn, error);
+	}
+	else if (conn.state == PROCESSING) {
+		conn.body.closeTmp();
+		ProcessRequest(conn);
+	}
+}
+
+int	Server::storeBody(ClientConnection &conn, const char *data, size_t length) {
+	conn.bodyBytesRead += length;
+	if (conn.isUpload) {
+		return (conn.upload.append(data, length));
+	}
+	return (conn.body.append(data, length) ? 0 : 500);
+}
+
+// the client may still be sending: what arrives is ignored, so it can finish and read the answer
+void	Server::refuse(ClientConnection &conn, int code) {
+	std::string	line = getStatusLine(code);
+	std::string	response = errorResponse(code, line.substr(9, line.size() - 11), conn.config);
+
+	conn.body.clear();
+	conn.upload.clear();
+	conn.keepAlive = false;
+	conn.refused = true;
+	response.insert(response.find("\r\n") + 2, "Connection: close\r\n");
+	queueResponse(conn, response);
+	_eventPoller.modifyFd(conn.fd, true, true);
 }
 
 void	Server::handleConnectionWrite(int clientFd) {
@@ -268,9 +303,20 @@ void	Server::handleConnectionWrite(int clientFd) {
 			conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
 			conn.currentChunkSize = 0;
 			conn.chunkBytesRead = 0;
-			conn.bodyData.clear();
+			conn.chunkedData.clear();
+			conn.body.clear();
+			conn.upload.clear();
 			conn.contentLength = -1;
 			conn.bodyBytesRead = 0;
+			_eventPoller.modifyFd(clientFd, true, false);
+			if (!conn.nextRequest.empty()) {
+				std::string	next;
+				next.swap(conn.nextRequest);
+				receiveData(conn, next.data(), next.size());
+			}
+		}
+		else if (conn.refused) {
+			conn.writeBuffer.clear();
 			_eventPoller.modifyFd(clientFd, true, false);
 		}
 		else {
@@ -279,43 +325,80 @@ void	Server::handleConnectionWrite(int clientFd) {
 	}
 }
 
-void	Server::processChunkedData(ClientConnection &conn) {
-	std::string	data = conn.readBuffer.substr(conn.headerEndPos);
+int	Server::processChunkedData(ClientConnection &conn, const char *received, size_t length) {
+	std::string	&data = conn.chunkedData;
 	size_t		pos = 0;
-	
+
+	data.append(received, length);
 	while (pos < data.length()) {
 		if (conn.chunkState == ClientConnection::READING_CHUNK_SIZE) {
-			size_t crlfPos = data.find("\r\n", pos);
+			size_t	crlfPos = data.find("\r\n", pos);
 			if (crlfPos == std::string::npos) {
+				if (data.length() - pos > 1024) {
+					return (400);
+				}
 				break ;
 			}
-			std::string sizeStr = data.substr(pos, crlfPos - pos);
-			conn.currentChunkSize = strtol(sizeStr.c_str(), NULL, 16);
-			pos = crlfPos + 2;
-			if (conn.currentChunkSize == 0) {
-				conn.state = PROCESSING;
-				return ;
+			std::string	sizeStr = data.substr(pos, crlfPos - pos);
+			long long	size = strtol(sizeStr.c_str(), NULL, 16);
+			if (!std::isxdigit(static_cast<unsigned char>(sizeStr[0]))) {
+				return (400);
 			}
-			conn.chunkState = ClientConnection::READING_CHUNK_DATA;
+			if (size > conn.location.ClientMaxBodySize - conn.bodyBytesRead) {
+				return (413);
+			}
+			pos = crlfPos + 2;
+			if (size == 0) {
+				conn.chunkState = ClientConnection::READING_TRAILERS;
+				continue ;
+			}
+			conn.currentChunkSize = size;
 			conn.chunkBytesRead = 0;
+			conn.chunkState = ClientConnection::READING_CHUNK_DATA;
+		}
+		else if (conn.chunkState == ClientConnection::READING_TRAILERS) {
+			// the body ends with an empty line, sometimes after a few extra headers
+			size_t	crlfPos = data.find("\r\n", pos);
+			if (crlfPos == std::string::npos) {
+				if (data.length() - pos > 1024) {
+					return (400);
+				}
+				break ;
+			}
+			bool	lastLine = (crlfPos == pos);
+			pos = crlfPos + 2;
+			if (lastLine) {
+				conn.state = PROCESSING;
+				conn.nextRequest = data.substr(pos);
+				pos = data.length();
+			}
 		}
 		else {
-			size_t needed = conn.currentChunkSize - conn.chunkBytesRead + 2;
-			size_t available = data.length() - pos;
-			if (available < needed) {
-				break ;
+			// + 2: the "\r\n" after the data
+			size_t	piece = std::min(data.length() - pos, conn.currentChunkSize + 2 - conn.chunkBytesRead);
+			size_t	useful = 0;
+			if (conn.chunkBytesRead < conn.currentChunkSize) {
+				useful = std::min(piece, conn.currentChunkSize - conn.chunkBytesRead);
 			}
-			std::string chunkData = data.substr(pos, conn.currentChunkSize - conn.chunkBytesRead);
-			conn.bodyData.append(chunkData);
-			pos += needed;
-			conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
+			int	error = storeBody(conn, data.data() + pos, useful);
+			if (error != 0) {
+				return (error);
+			}
+			pos += piece;
+			conn.chunkBytesRead += piece;
+			if (conn.chunkBytesRead == conn.currentChunkSize + 2) {
+				conn.chunkState = ClientConnection::READING_CHUNK_SIZE;
+			}
 		}
 	}
-	conn.readBuffer = conn.readBuffer.substr(0, conn.headerEndPos) + data.substr(pos);
+	data.erase(0, pos);
+	return (0);
 }
 
 void Server::closeConnection(int clientFd) {
 	endCgi(clientFd);
+	_connections[clientFd].body.clear();
+	_connections[clientFd].upload.clear();
 	_eventPoller.removeFd(clientFd);
 	_connections.erase(clientFd);
 	close(clientFd);
@@ -325,19 +408,8 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 	try {
 		HttpRequest request(conn.readBuffer);
 		
-		// Use chunked body data if available
-		if (conn.isChunked && !conn.bodyData.empty()) {
-			request.body = conn.bodyData;
-		}
-		
-		ServerConfig config = findServerConfig(conn.serverFd, request.headers["Host"]);
-		const std::string &uri = request.requestLine.uri;
-		// the final "/" makes "/old" match "location /old/" too
-		Location location = findLocation(config, normalize(RequestParser::urlDecode(uri.substr(0, uri.find('?')))) + "/");
-		// insert() keeps existing keys: the location's pages win over the server's
-		location.errorPage.insert(config.errorPage.begin(), config.errorPage.end());
-		config.errorPage = location.errorPage;
-		conn.config = config;
+		const ServerConfig &config = conn.config;
+		const Location &location = conn.location;
 		
 		// Log client connection details
 		std::cout << "Client connected - Method: " << request.requestLine.method 
@@ -366,7 +438,11 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 		if (startCgi(conn, request, config)) {
 			return ;
 		}
-		std::string response = generateResponse(request, config);
+		if (conn.isUpload) {
+			queueResponse(conn, saveUpload(conn));
+			return ;
+		}
+		std::string response = generateResponse(request, config, location);
 		conn.writeBuffer = response;
 		conn.writeOffset = 0;
 		conn.state = WRITING_RESPONSE;
@@ -381,11 +457,10 @@ void	Server::ProcessRequest(ClientConnection &conn) {
 	}
 }
 
-std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config) {
+std::string Server::generateResponse(const HttpRequest &request, const ServerConfig &config, const Location &location) {
 	if (request.requestLine.method == "DELETE") {
 		return (handleDeleteRequest(request.requestLine.uri, config));
 	}
-	Location location = findLocation(config, request.requestLine.uri);
 	if (!location.allowedMethods.empty() && 
 		location.allowedMethods.find(request.requestLine.method) == location.allowedMethods.end()) {
 		return (errorResponse(405, "405 Method Not Allowed", config));
@@ -394,7 +469,7 @@ std::string Server::generateResponse(const HttpRequest &request, const ServerCon
 		return (handleGetRequest(request.requestLine.uri, config, location));
 	}
 	else if (request.requestLine.method == "POST") {
-		return (handlePostRequest(request.requestLine.uri, request.body, config));
+		return (handlePostRequest(request.requestLine.uri, config));
 	}
 	return (errorResponse(501, "501 Not Implemented", config));
 }
@@ -436,7 +511,7 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 			std::string query = path.substr(queryPos + 1);
 			size_t filePos = query.find("file=");
 			if (filePos != std::string::npos) {
-				filename = RequestParser::urlDecode(query.substr(filePos + 5));
+				filename = RequestParser::urlDecode(query.substr(filePos + 5), true);
 			}
 		}
 		
@@ -512,7 +587,7 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 		std::string queryParams = "";
 		size_t queryPos = path.find('?');
 		if (queryPos != std::string::npos) {
-			queryParams = RequestParser::urlDecode(path.substr(queryPos + 1));
+			queryParams = RequestParser::urlDecode(path.substr(queryPos + 1), true);
 		}
 		
 		std::ostringstream responseBody;
@@ -555,7 +630,7 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 	if (!root.empty() && root[root.size() - 1] == '/') {
 		root.erase(root.size() - 1);
 	}
-	std::string normalizedPath = normalize(RequestParser::urlDecode(path));
+	std::string normalizedPath = normalize(RequestParser::urlDecode(path.substr(0, path.find('?'))));
 	std::string fullPath = root + normalizedPath;
 	
 	struct stat info;
@@ -633,32 +708,24 @@ std::string Server::generateDirectoryListing(const std::string &folder, const st
 	return (builder.setStatusCode(200).setContentType("text/html").setBody(body).build());
 }
 
-std::string Server::handlePostRequest(const std::string &path, const std::string &body, const ServerConfig &config) {
+std::string Server::saveUpload(ClientConnection &conn) {
+	if (!conn.upload.isComplete()) {
+		return (errorResponse(400, "400 Bad Request", conn.config));
+	}
+	if (!conn.upload.save()) {
+		return (errorResponse(500, "500 Internal Server Error", conn.config));
+	}
+	ResponseBuilder builder;
+	return builder.setStatusCode(302)
+		.setHeader("Location", "/")
+		.setContentType("text/html")
+		.setBody("<html><body><h1>302 Found</h1><p>Redirecting...</p></body></html>")
+		.build();
+}
+
+std::string Server::handlePostRequest(const std::string &path, const ServerConfig &config) {
 	if (path == "/") {
 		// Redirect back to home page after POST
-		ResponseBuilder builder;
-		return builder.setStatusCode(302)
-			.setHeader("Location", "/")
-			.setContentType("text/html")
-			.setBody("<html><body><h1>302 Found</h1><p>Redirecting...</p></body></html>")
-			.build();
-	}
-	else if (path == "/upload" || path.find("/upload/") == 0) {
-		// Save uploaded file
-		std::string uploadDir = "var/www/html/uploads";
-		system(("mkdir -p " + uploadDir).c_str());
-		
-		time_t now = time(NULL);
-		std::ostringstream filename;
-		filename << uploadDir << "/upload_" << now << ".dat";
-		
-		std::ofstream file(filename.str().c_str(), std::ios::binary);
-		if (file.is_open()) {
-			file.write(body.c_str(), body.length());
-			file.close();
-		}
-		
-		// Redirect back like nginx
 		ResponseBuilder builder;
 		return builder.setStatusCode(302)
 			.setHeader("Location", "/")

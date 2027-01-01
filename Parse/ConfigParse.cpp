@@ -296,8 +296,14 @@ void ConfigParse::inheritDefaultServConfig(ServerConfig &conf)
         conf.host = "0.0.0.0";
     if (conf.root.empty())
         conf.root = "./www";
-    if (conf.ClientMaxBodySize == 0)
+    if (conf.ClientMaxBodySize == -1)
         conf.ClientMaxBodySize = 1048576;
+    // here and not in each location: the server's limit can be written after them
+    for (size_t i = 0; i < conf.locations.size(); i++)
+    {
+        if (conf.locations[i].ClientMaxBodySize == -1)
+            conf.locations[i].ClientMaxBodySize = conf.ClientMaxBodySize;
+    }
     if (conf.index.empty())
         conf.index.insert("index.html");
 }
@@ -308,8 +314,6 @@ void ConfigParse::inheritDefaultLocConfig(Location &loc, const ServerConfig &con
         loc.root = conf.root;
     if (loc.index.empty())
         loc.index = conf.index;
-    if (loc.ClientMaxBodySize == 0)
-        loc.ClientMaxBodySize = conf.ClientMaxBodySize;
     if (loc.allowedMethods.empty())
         loc.allowedMethods.insert("GET");
 }

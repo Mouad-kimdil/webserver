@@ -121,6 +121,7 @@ http {
 
         location /upload/ {
             allowed_methods GET POST DELETE;
+            upload_store /var/www/html/uploads;
             client_max_body_size 100M;
         }
 
@@ -148,6 +149,7 @@ http {
 | `index` | Default index file |
 | `error_page` | Custom error pages, inside the site's `root` |
 | `client_max_body_size` | Maximum allowed request body size |
+| `upload_store` | Folder where uploaded files are saved |
 | `allowed_methods` | Permitted HTTP methods |
 | `autoindex` | Enable/disable directory listing |
 | `cgi_extension` | CGI script extensions and interpreters |
@@ -172,6 +174,7 @@ webserver/
 ├── Response/                # HTTP response building
 ├── Server/                  # Core server implementation
 ├── Utils/                   # Utility functions
+├── var/tmp/                 # Big request bodies, deleted after use
 ├── var/www/                 # All web content
 │   ├── html/                # Main site (errors, files, private, uploads)
 │   ├── cgi-bin/             # CGI scripts

@@ -20,18 +20,20 @@ static bool	setServerEnd(int fd) {
 }
 
 bool	CgiHandler::start(CgiProcess &cgi, const std::string &interpreter,
-						const std::string &scriptPath, const std::vector<std::string> &env) {
-	int	in[2];
+						const std::string &scriptPath, const std::vector<std::string> &env,
+						const std::string &bodyFile) {
+	int	in[2] = {-1, -1};
 	int	out[2];
 
-	if (pipe(in) == -1) {
+	// a big body is already in a file: the script reads it directly, without a pipe
+	if (bodyFile.empty() ? pipe(in) == -1 : (in[0] = open(bodyFile.c_str(), O_RDONLY)) == -1) {
 		return (false);
 	}
 	if (pipe(out) == -1) {
 		closePipe(in);
 		return (false);
 	}
-	if (!setServerEnd(in[1]) || !setServerEnd(out[0]) || (cgi.pid = fork()) == -1) {
+	if ((in[1] != -1 && !setServerEnd(in[1])) || !setServerEnd(out[0]) || (cgi.pid = fork()) == -1) {
 		closePipe(in);
 		closePipe(out);
 		return (false);

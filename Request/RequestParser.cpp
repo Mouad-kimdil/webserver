@@ -69,7 +69,8 @@ std::string RequestParser::extractBody(const std::string &fullRequest,
 	return (fullRequest.substr(headerEndPos));
 }
 
-std::string RequestParser::urlDecode(const std::string &encoded) {
+// "+" means a space only after the "?", not in the path
+std::string RequestParser::urlDecode(const std::string &encoded, bool isQuery) {
 	std::string decoded;
 
 	for (size_t i = 0; i < encoded.length(); i++) {
@@ -82,7 +83,7 @@ std::string RequestParser::urlDecode(const std::string &encoded) {
 			decoded += static_cast<char>((hi << 4) | lo);
 			i += 2;
 		}
-		else if (encoded[i] == '+') {
+		else if (isQuery && encoded[i] == '+') {
 			decoded += ' ';
 		}
 		else {

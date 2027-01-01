@@ -34,7 +34,8 @@ class CgiHandler {
 		static std::vector<std::string>	buildEnv(const HttpRequest &request, const CgiScript &script,
 						const std::string &serverName, const std::string &port, size_t bodySize);
 		static bool	start(CgiProcess &cgi, const std::string &interpreter,
-						const std::string &scriptPath, const std::vector<std::string> &env);
+						const std::string &scriptPath, const std::vector<std::string> &env,
+						const std::string &bodyFile);
 		static std::string	buildResponse(const std::string &output);
 	private:
 		static void	runChild(int in[2], int out[2], const std::string &interpreter,
