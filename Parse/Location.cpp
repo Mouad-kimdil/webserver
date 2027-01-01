@@ -373,3 +373,20 @@ void    Location::printLocationConfig(void) {
     std::cout << "Redirect: " << redirect.first << " -> " << redirect.second << std::endl;
     std::cout << "================================" << std::endl;
 }
+
+// with "location /docs { alias /files; }", /docs/one.txt is ./files/one.txt; returns "" without alias
+std::string Location::aliasPath(const std::string &url) const
+{
+    std::string rest;
+
+    if (url.length() > path.length())
+        rest = url.substr(path.length());
+    if (alias.empty() || rest.empty())
+        return (alias);
+    if (rest[0] == '/')
+        return (alias + rest);
+    // "/docs../secret" starts with "/docs" too, but it must not leave the folder
+    if (path[path.length() - 1] != '/')
+        return ("");
+    return (alias + "/" + rest);
+}

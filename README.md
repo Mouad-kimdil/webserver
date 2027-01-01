@@ -150,6 +150,7 @@ http {
 | `error_page` | Custom error pages, inside the site's `root` |
 | `client_max_body_size` | Maximum allowed request body size |
 | `upload_store` | Folder where uploaded files are saved |
+| `alias` | Folder that replaces the location path |
 | `allowed_methods` | Permitted HTTP methods |
 | `autoindex` | Enable/disable directory listing |
 | `cgi_extension` | CGI script extensions and interpreters |

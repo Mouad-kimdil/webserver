@@ -636,7 +636,10 @@ std::string Server::handleGetRequest(const std::string &path, const ServerConfig
 		root.erase(root.size() - 1);
 	}
 	std::string normalizedPath = normalize(RequestParser::urlDecode(path.substr(0, path.find('?'))));
-	std::string fullPath = root + normalizedPath;
+	std::string fullPath = location.aliasPath(normalizedPath);
+	if (fullPath.empty()) {
+		fullPath = root + normalizedPath;
+	}
 	
 	struct stat info;
 	if (stat(fullPath.c_str(), &info) != 0) {
@@ -751,7 +754,10 @@ std::string Server::handleDeleteRequest(const std::string &uri, const ServerConf
 	if (location.allowedMethods.find("DELETE") == location.allowedMethods.end()) {
 		return (errorResponse(405, "405 Method Not Allowed", config));
 	}
-	std::string	file = (location.root.empty() ? config.root : location.root) + path;
+	std::string	file = location.aliasPath(path);
+	if (file.empty()) {
+		file = (location.root.empty() ? config.root : location.root) + path;
+	}
 	if (stat(file.c_str(), &info) != 0) {
 		return (errorResponse(404, "404 Not Found", config));
 	}

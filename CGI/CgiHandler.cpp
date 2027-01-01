@@ -99,6 +99,10 @@ bool	CgiHandler::findScript(const std::string &path, const Location &loc,
 		script.interpreter = it->second;
 		script.uri = uri;
 		script.extraPath = path.substr(end);
+		script.file = loc.aliasPath(uri);
+		if (!script.file.empty()) {
+			return (true);
+		}
 		// the location has its own root: it replaces the location path
 		if (loc.root != serverRoot && uri.compare(0, loc.path.length(), loc.path) == 0) {
 			uri.erase(0, loc.path.length());

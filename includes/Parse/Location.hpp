@@ -27,6 +27,7 @@ struct Location
     void setLocationMaxBodySize(Location &loc, const std::string &str);
     void ifLocationEmptySetDef();
     void setLocationErrPage(Location &loc, const std::vector<std::string> &args);
+    std::string aliasPath(const std::string &url) const;
     void printLocationConfig(void);
 };
 
